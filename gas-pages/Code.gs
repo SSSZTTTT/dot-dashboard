@@ -35,9 +35,8 @@ function pagesConfig_() {
   const props = PropertiesService.getScriptProperties();
   const setting = name => (props.getProperty(name) || '').trim();
   const origin = setting('DOT_PAGES_ORIGIN');
-  // Only a separately configured HTTPS hostname, with no path, credentials or port.
-  if (!/^https:\/\/(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$/.test(origin) ||
-      origin === 'https://sssztttt.github.io') return null;
+  // Use the full HTTPS origin so the OAuth and frame replies agree on their destination.
+  if (!/^https:\/\/(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$/.test(origin)) return null;
   const clientId = setting('DOT_OAUTH_CLIENT_ID');
   const secret = setting('DOT_OAUTH_CLIENT_SECRET');
   const owner = setting('DOT_OWNER_EMAIL').toLowerCase();

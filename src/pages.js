@@ -115,7 +115,7 @@ async function prepare() {
           if (!result?.ok) {
             unavailable(result?.code);
           } else {
-            render(result.data, false);
+            render(result.data, true);
             clear.hidden = false;
             login.hidden = true;
           }

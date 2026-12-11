@@ -20,6 +20,7 @@ writeFileSync(file('gas-pages/Read.gs'), read);
 const pages = readFileSync(file('src/pages.js'), 'utf8');
 const pagesHtml = source
   .replace('data-mode="production"', 'data-mode="pages"')
+  .replace('<span id="mode">本人専用</span>', '<span id="mode">ダミー版</span>')
   .replace('content="no-referrer"', 'content="strict-origin-when-cross-origin"')
   .replace('</head>', '<script src="./config.js"></script>\n</head>')
   .replace('<p id="message" role="status">本人確認を待っています。</p>',

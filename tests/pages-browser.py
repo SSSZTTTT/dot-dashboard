@@ -44,6 +44,7 @@ with sync_playwright() as playwright:
                               json.dumps(message) + ',' + json.dumps(origin) + ');</script>')
             page.route(endpoint, rpc)
             assert page.goto(origin + '/').ok
+            assert page.locator('#mode').inner_text() == 'ダミー版'
             assert page.locator('#dashboard').is_hidden()
             assert '架空の要対応' not in page.content()
             if account == 'unconfigured':

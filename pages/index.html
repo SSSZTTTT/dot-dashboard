@@ -37,7 +37,7 @@ dd{margin:0;overflow-wrap:anywhere}
 <body>
 <main>
   <header>
-    <span id="mode">本人専用</span>
+    <span id="mode">ダミー版</span>
     <h1>Dot ダッシュボード</h1>
     <p id="message" role="status">本人確認を待っています。</p>
     <button id="login" type="button" hidden>Google でログイン</button>
@@ -249,7 +249,7 @@ async function prepare() {
           if (!result?.ok) {
             unavailable(result?.code);
           } else {
-            render(result.data, false);
+            render(result.data, true);
             clear.hidden = false;
             login.hidden = true;
           }

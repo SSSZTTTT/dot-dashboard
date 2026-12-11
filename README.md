@@ -23,11 +23,11 @@ GAS のレスポンスは非表示のフレームから `postMessage` で設定�
 
 ### Pages 版を接続する際に本人が行う設定
 
-1. 非公開リポジトリで Pages を利用できる契約か、Pages サイトの公開範囲がどうなるかを GitHub の設定で確認します。非公開リポジトリでも配布したサイトが公開される場合があります。既存サイトと別オリジンになる専用 HTTPS ホスト名を決めます。同じ `sssztttt.github.io` の別パスでは分離できません。専用カスタムドメインを使う場合は所有権・DNS・HTTPS の設定を確認します。[GitHub Pages の利用条件](https://docs.github.com/en/pages/getting-started-with-github-pages/what-is-github-pages) · [サイトの公開範囲](https://docs.github.com/enterprise-cloud@latest/pages/getting-started-with-github-pages/changing-the-visibility-of-your-github-pages-site)
-2. 新規の Google OAuth ウェブクライアントを作成し、同意画面を設定します。テスト公開の場合は本人をテストユーザーに追加します。承認済み JavaScript 生成元と、ポップアップのコード交換に用いる承認済みリダイレクト URI に専用 HTTPS オリジンを登録します。例は `https://dot.example.test` です。取得する OAuth スコープは `openid email` です。
+1. ダミー版の公開先は `https://sssztttt.github.io/dot-dashboard/` です。育成入力と同じオリジンを使うため、パスが異なってもブラウザーの保存領域は共有されます。Dot は認可コード・トークン・ログインセッションを永続保存しません。専用ホストへ移す場合は、Google OAuth と GAS の登録オリジンも更新します。
+2. 新規の Google OAuth ウェブクライアントを作成し、同意画面を設定します。テスト公開の場合は本人をテストユーザーに追加します。承認済みの JavaScript 生成元と、ポップアップのコード交換に用いる承認済みのリダイレクト URI に `https://sssztttt.github.io` を登録します。末尾のスラッシュと `/dot-dashboard/` は省きます。取得する OAuth スコープは `openid email` です。
 3. 新しい独立 GAS プロジェクトに `gas-pages/Code.gs`、`Read.gs`、`appsscript.json` を反映します。Sheets API v4 を有効にし、まず架空シートを使って下記のシート ID と3範囲を設定します。さらにスクリプトプロパティに `DOT_PAGES_ORIGIN`（パス・末尾スラッシュなし）、`DOT_OAUTH_CLIENT_ID`、`DOT_OAUTH_CLIENT_SECRET`、`DOT_OWNER_EMAIL` を設定します。Gmail 以外のアカウントでは `DOT_OWNER_SUB` に信頼できる Google 認証結果から得た本人の `sub` も指定します。Gmail でも指定できます。値は GAS 管理画面に入力します。
 4. Pages 用 GAS は「デプロイしたユーザーとして実行」「全員（匿名アクセスを含む）」で将来デプロイします。POST の受付は公開され、データの認可は GAS 内の Google 本人照合が担います。組織ポリシーでこのデプロイ方式を選べなければ、直接 GAS 方式など別の接続方法が必要です。発行した `https://script.google.com/macros/s/…/exec` を `pages/config.js` の `endpoint` に指定します。
-5. 各設定を確認してから、Pages の配信対象に `pages/` の成果物だけを選びます。架空シートで本人許可、未ログイン、別アカウント拒否、設定欠損、およびスマホ実機の Google ポップアップと GAS フレームの応答を検証してから、実シートの対象範囲へ切り替えます。今回、Pages の有効化・デプロイ・実データ接続は実施していません。
+5. Pages の公開元は `gh-pages` のルートです。`prototype` でビルドし、`pages/` の成果物だけを `git subtree split --prefix=pages HEAD` で取り出して反映します。ダミー版では架空シートを使って本人許可、未ログイン、別アカウント拒否、設定欠損、およびスマホ実機の Google ポップアップと GAS フレームの応答を検証します。実シートへの切り替えとダミー表示の変更は、その結果の確認後に行います。
 
 静的な Pages 版の未設定画面をローカルで確認するには、ビルド後に `python3 -m http.server 3000 --bind 127.0.0.1 --directory pages` を実行し `http://127.0.0.1:3000/` を開きます。Google 接続には設定済みの HTTPS 生成元が必要です。
 

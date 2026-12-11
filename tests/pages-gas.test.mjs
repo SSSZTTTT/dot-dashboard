@@ -10,7 +10,7 @@ test('Pages GAS fail-closed authorization and one read per approved OAuth code',
   let email = 'owner@example.test';
   let verified = true;
   let exchanged = false;
-  const origin = 'https://dot.example.test';
+  const origin = 'https://sssztttt.github.io';
   const settings = {
     DOT_PAGES_ORIGIN: origin, DOT_OWNER_EMAIL: 'owner@example.test', DOT_OWNER_SUB: '123',
     DOT_OAUTH_CLIENT_ID: 'example.apps.googleusercontent.com', DOT_OAUTH_CLIENT_SECRET: 'test-only',
@@ -60,17 +60,20 @@ test('Pages GAS fail-closed authorization and one read per approved OAuth code',
   const nonce = 'a'.repeat(64);
   const post = input => context.doPost({parameter: {payload: JSON.stringify({origin, nonce, ...input})}});
   const result = html => {
-    const argument = html.match(/postMessage\((.*),"https:\/\/dot\.example\.test"\);/)[1];
+    const argument = html.match(/postMessage\((.*),"https:\/\/sssztttt\.github\.io"\);/)[1];
     return JSON.parse(argument).result;
   };
   const bindingSecret = 'b'.repeat(64);
   const binding = createHash('sha256').update(bindingSecret).digest('hex');
   const state = result(post({action: 'prepare', binding})).state;
   const read = {action: 'read', bindingSecret, state, code: 'fictional-code'};
+  assert.equal(context.doGet(), 'Dot dashboard read endpoint');
+  assert.equal(context.doPost({parameter: {}}), 'Unavailable');
   assert.equal(result(post({action: 'read'})).code, 'AUTH_REQUIRED');
   assert.equal(result(post({...read, state: state.replace(/^\d+/, '1000000000000')})).code, 'AUTH_REQUIRED');
   assert.equal(result(post({...read, bindingSecret: 'c'.repeat(64)})).code, 'AUTH_REQUIRED');
   assert.equal(post({...read, origin: 'https://other.example.test'}), 'Unavailable');
+  assert.equal(post({...read, origin: origin + '/dot-dashboard/'}), 'Unavailable');
   settings.DOT_OAUTH_CLIENT_SECRET = '';
   assert.equal(post(read), 'Unavailable');
   settings.DOT_OAUTH_CLIENT_SECRET = 'test-only';
