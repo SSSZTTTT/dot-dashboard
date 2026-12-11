@@ -17,14 +17,14 @@ with sync_playwright() as playwright:
     browser = playwright.chromium.launch(executable_path='/usr/bin/chromium', args=['--no-sandbox'])
     for width in (320, 390, 430):
         for account in ('unconfigured', 'signed-out', 'different', 'owner'):
+            test_endpoint = '' if account == 'unconfigured' else endpoint
             page = browser.new_page(viewport={'width': width, 'height': 840}, is_mobile=True, has_touch=True)
             calls, errors = [], []
             page.on('pageerror', lambda error: errors.append(str(error)))
             page.route(origin + '/', lambda route: route.fulfill(content_type='text/html', path=pages / 'index.html'))
             page.route(origin + '/config.js', lambda route: route.fulfill(
                 content_type='application/javascript',
-                body=(pages / 'config.js').read_text() if account == 'unconfigured' else
-                f'window.DOT_PAGES_CONFIG={{endpoint:{json.dumps(endpoint)}}};'))
+                body=f'window.DOT_PAGES_CONFIG={{endpoint:{json.dumps(test_endpoint)}}};'))
             page.route('https://accounts.google.com/gsi/client', lambda route: route.fulfill(
                 content_type='application/javascript', body='''window.google={accounts:{oauth2:{
                     initCodeClient(options){return {requestCode(){setTimeout(()=>options.callback({
