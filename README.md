@@ -17,16 +17,18 @@ python3 -m http.server 3000 --bind 127.0.0.1 --directory preview
 
 本番用の静的画面は `pages/`、接続先の専用 GAS は `gas-pages/` です。架空データのプレビューは `preview/`、専用 GAS を直接開く代案は `gas/` にあります。
 
-Pages 版は Google Identity Services のポップアップから受け取った認可コードを専用 GAS に POST します。GAS はブラウザーに紐づく有効期限付きチャレンジを検証し、新しい OAuth クライアントでコードを交換します。Google UserInfo の確認済みメールと必要に応じてアカウント ID（`sub`）を照合した後、シートを一括で読み取ります。認証と読み取りは毎回このフローを通ります。画面に表示したデータを閉じると一覧を消去します。アプリ側に OAuth トークンやログインセッションを保存しません。
+初回の Google ログインでは、Pages が認可コードを専用 GAS に POST します。GAS はブラウザーに紐づく有効期限付きチャレンジを検証し、Google UserInfo の確認済みメールと設定されているアカウント ID（`sub`）を照合します。本人確認後にシートを一括で読み取り、Dot 専用の閲覧セッションを発行します。
+
+Dot のセッションはブラウザーの `localStorage` に保存し、再読み込みや再訪時に復元します。GAS はトークンのハッシュと期限を最大5件保持し、読み取りのたびに照合して期限を最終利用から30日先に延長します。Google の認可コードとトークンは初回の本人確認に使います。「ログアウト」を押すと現在の一覧とブラウザーの保持情報を消去し、GAS 側のセッションも無効にします。Google アカウントを切り替えるときは先に Dot でログアウトします。
 
 GAS のレスポンスは非表示のフレームから `postMessage` で設定済みの Pages 生成元に送ります。Pages は返信元の Google ホスト、要求を送ったフレーム、使い捨ての要求識別子を照合します。配布する静的ファイルに必要な接続設定は専用 GAS の公開可能な URL だけです。初期値は空で、画面は設定未完了を表示します。[Google のコードモデル](https://developers.google.com/identity/oauth2/web/guides/use-code-model)
 
 ### Pages 版を接続する際に本人が行う設定
 
-1. ダミー版の公開先は `https://sssztttt.github.io/dot-dashboard/` です。育成入力と同じオリジンを使うため、パスが異なってもブラウザーの保存領域は共有されます。Dot は認可コード・トークン・ログインセッションを永続保存しません。専用ホストへ移す場合は、Google OAuth と GAS の登録オリジンも更新します。
+1. ダミー版の公開先は `https://sssztttt.github.io/dot-dashboard/` です。育成入力と同じオリジンを使うため、パスが異なってもブラウザーの保存領域は共有されます。Dot は専用のキーで自身の閲覧セッションを保持します。同じオリジンのページではこの保存領域にアクセスできます。専用ホストへ移す場合は、Google OAuth と GAS の登録オリジンも更新します。
 2. 新規の Google OAuth ウェブクライアントを作成し、同意画面を設定します。テスト公開の場合は本人をテストユーザーに追加します。承認済みの JavaScript 生成元と、ポップアップのコード交換に用いる承認済みのリダイレクト URI に `https://sssztttt.github.io` を登録します。末尾のスラッシュと `/dot-dashboard/` は省きます。取得する OAuth スコープは `openid email` です。
 3. 新しい独立 GAS プロジェクトに `gas-pages/Code.gs`、`Read.gs`、`appsscript.json` を反映します。Sheets API v4 を有効にし、まず架空シートを使って下記のシート ID と3範囲を設定します。さらにスクリプトプロパティに `DOT_PAGES_ORIGIN`（パス・末尾スラッシュなし）、`DOT_OAUTH_CLIENT_ID`、`DOT_OAUTH_CLIENT_SECRET`、`DOT_OWNER_EMAIL` を設定します。Gmail 以外のアカウントでは `DOT_OWNER_SUB` に信頼できる Google 認証結果から得た本人の `sub` も指定します。Gmail でも指定できます。値は GAS 管理画面に入力します。
-4. Pages 用 GAS は「デプロイしたユーザーとして実行」「全員（匿名アクセスを含む）」で将来デプロイします。POST の受付は公開され、データの認可は GAS 内の Google 本人照合が担います。組織ポリシーでこのデプロイ方式を選べなければ、直接 GAS 方式など別の接続方法が必要です。発行した `https://script.google.com/macros/s/…/exec` を `pages/config.js` の `endpoint` に指定します。
+4. Pages 用 GAS は「デプロイしたユーザーとして実行」「全員（匿名アクセスを含む）」でデプロイします。POST の入口は公開し、GAS が初回の本人確認か有効なセッションの照合に成功した場合だけデータを返します。発行した `https://script.google.com/macros/s/…/exec` を `pages/config.js` の `endpoint` に指定します。GAS を更新するときは同じデプロイを新バージョンに切り替えます。
 5. Pages の公開元は `gh-pages` のルートです。`prototype` でビルドし、`pages/` の成果物だけを `git subtree split --prefix=pages HEAD` で取り出して反映します。ダミー版では架空シートを使って本人許可、未ログイン、別アカウント拒否、設定欠損、およびスマホ実機の Google ポップアップと GAS フレームの応答を検証します。実シートへの切り替えとダミー表示の変更は、その結果の確認後に行います。
 
 静的な Pages 版の未設定画面をローカルで確認するには、ビルド後に `python3 -m http.server 3000 --bind 127.0.0.1 --directory pages` を実行し `http://127.0.0.1:3000/` を開きます。Google 接続には設定済みの HTTPS 生成元が必要です。
@@ -77,4 +79,4 @@ node --test tests/pages-gas.test.mjs
 python3 tests/pages-browser.py
 ```
 
-GAS テストは Google のコード交換、UserInfo、Sheets API を模擬し、本人許可と拒否時の読み取り回数を検証します。ブラウザーテストには Python の Playwright と `/usr/bin/chromium` が必要です。Pages の入口を、Google と GAS の通信を模擬してモバイル幅で検証します。
+GAS テストは Google のコード交換、UserInfo、Sheets API を模擬し、本人照合、セッションの延長・期限切れ・ログアウトを検証します。ブラウザーテストではモバイル幅で再読み込み、別タブでの復元、ログアウトを検証します。実行には Python の Playwright と `/usr/bin/chromium` が必要です。

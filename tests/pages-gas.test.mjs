@@ -1,15 +1,18 @@
-import {createHash, createHmac} from 'node:crypto';
+import {createHash, createHmac, randomUUID} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 
-test('Pages GAS fail-closed authorization and one read per approved OAuth code', () => {
+test('Pages GAS authorizes one-time Google codes and expires, renews, and revokes owner sessions', () => {
   let reads = 0;
   let exchanges = 0;
   let email = 'owner@example.test';
   let verified = true;
   let exchanged = false;
+  let now = Date.now();
+  let locked = false;
+  const idleTime = 30 * 24 * 60 * 60 * 1000;
   const origin = 'https://sssztttt.github.io';
   const settings = {
     DOT_PAGES_ORIGIN: origin, DOT_OWNER_EMAIL: 'owner@example.test', DOT_OWNER_SUB: '123',
@@ -19,13 +22,30 @@ test('Pages GAS fail-closed authorization and one read per approved OAuth code',
   };
   const response = (code, body) => ({getResponseCode: () => code, getContentText: () => JSON.stringify(body)});
   const context = vm.createContext({
-    PropertiesService: {getScriptProperties: () => ({getProperty: key => settings[key]})},
+    Date: class extends Date { static now() { return now; } },
+    PropertiesService: {getScriptProperties: () => ({
+      getProperty: key => settings[key],
+      setProperty(key, value) {
+        assert.ok(locked);
+        settings[key] = value;
+      }
+    })},
+    LockService: {getScriptLock: () => ({
+      waitLock() {
+        assert.ok(!locked);
+        locked = true;
+      },
+      releaseLock() {
+        assert.ok(locked);
+        locked = false;
+      }
+    })},
     ContentService: {createTextOutput: text => text},
     HtmlService: {XFrameOptionsMode: {ALLOWALL: 'allow'}, createHtmlOutput: html => ({
       setXFrameOptionsMode: () => html
     })},
     Utilities: {
-      getUuid: () => 'd7d70d92-2deb-4586-9e80-5023bba047fb',
+      getUuid: randomUUID,
       Charset: {UTF_8: 'utf8'}, DigestAlgorithm: {SHA_256: 'sha256'},
       computeDigest: (algo, data) => [...createHash(algo).update(data).digest()],
       computeHmacSha256Signature: (message, key) => [...createHmac('sha256', key).update(message).digest()]
@@ -70,6 +90,7 @@ test('Pages GAS fail-closed authorization and one read per approved OAuth code',
   assert.equal(context.doGet(), 'Dot dashboard read endpoint');
   assert.equal(context.doPost({parameter: {}}), 'Unavailable');
   assert.equal(result(post({action: 'read'})).code, 'AUTH_REQUIRED');
+  assert.equal(result(post({action: 'resume', token: 'd'.repeat(64)})).code, 'AUTH_REQUIRED');
   assert.equal(result(post({...read, state: state.replace(/^\d+/, '1000000000000')})).code, 'AUTH_REQUIRED');
   assert.equal(result(post({...read, bindingSecret: 'c'.repeat(64)})).code, 'AUTH_REQUIRED');
   assert.equal(post({...read, origin: 'https://other.example.test'}), 'Unavailable');
@@ -99,4 +120,34 @@ test('Pages GAS fail-closed authorization and one read per approved OAuth code',
   assert.equal(reads, 1);
   assert.equal(result(post(read)).code, 'AUTH_REQUIRED');
   assert.equal(reads, 1);
+
+  const {token} = result(html);
+  assert.match(token, /^[a-f0-9]{64}$/);
+  const sessions = () => JSON.parse(settings.DOT_PAGES_SESSIONS);
+  assert.equal(sessions()[0].expiresAt, now + idleTime);
+  assert.ok(!settings.DOT_PAGES_SESSIONS.includes(token));
+  const resume = {action: 'resume', token};
+  now += idleTime - 1;
+  const exchangeCount = exchanges;
+  assert.equal(result(post(resume)).data.actions[0].title, '架空 <script>');
+  assert.equal(exchanges, exchangeCount);
+  assert.equal(sessions()[0].expiresAt, now + idleTime);
+  now += idleTime;
+  assert.equal(result(post(resume)).code, 'AUTH_REQUIRED');
+  assert.equal(reads, 2);
+
+  const signIn = () => {
+    exchanged = false;
+    const challenge = result(post({action: 'prepare', binding})).state;
+    return result(post({...read, state: challenge})).token;
+  };
+  const oldestToken = signIn();
+  for (let index = 0; index < 4; index++) signIn();
+  const latestToken = signIn();
+  assert.equal(sessions().length, 5);
+  assert.equal(result(post({...resume, token: oldestToken})).code, 'AUTH_REQUIRED');
+  assert.ok(result(post({...resume, token: latestToken})).ok);
+  assert.ok(result(post({action: 'logout', token: latestToken})).ok);
+  assert.equal(result(post({...resume, token: latestToken})).code, 'AUTH_REQUIRED');
+  assert.equal(sessions().length, 4);
 });

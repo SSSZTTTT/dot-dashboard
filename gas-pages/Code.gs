@@ -1,3 +1,7 @@
+const PAGES_SESSION_PROPERTY_ = 'DOT_PAGES_SESSIONS';
+const PAGES_SESSION_IDLE_MS_ = 30 * 24 * 60 * 60 * 1000;
+const PAGES_SESSION_LIMIT_ = 5;
+
 function doGet() {
   return pagesText_('Dot dashboard read endpoint');
 }
@@ -45,7 +49,7 @@ function pagesConfig_() {
   if (!/^[\w-]+\.apps\.googleusercontent\.com$/.test(clientId) ||
       !secret || !/^[^\s@]+@[^\s@]+$/.test(owner) || !sheet ||
       (subject ? !/^\d{1,64}$/.test(subject) : !owner.endsWith('@gmail.com'))) return null;
-  return {origin, clientId, secret, owner, subject, sheet};
+  return {origin, clientId, secret, owner, subject, sheet, props};
 }
 
 function pagesDispatch_(input, config) {
@@ -57,6 +61,14 @@ function pagesDispatch_(input, config) {
       state: prefix + '.' + signState_(prefix, input.binding, config)};
   }
   const denied = {ok: false, code: 'AUTH_REQUIRED'};
+  if (input.action === 'resume') {
+    if (!updatePagesSession_(config, 'resume', input.token)) return denied;
+    return {ok: true, data: readDashboard_(config.sheet)};
+  }
+  if (input.action === 'logout') {
+    updatePagesSession_(config, 'logout', input.token);
+    return {ok: true};
+  }
   if (input.action !== 'read' || !validChallenge_(input, config) ||
       typeof input.code !== 'string' || !input.code || input.code.length > 2048) return denied;
   const identity = googleIdentity_(input.code, config);
@@ -65,7 +77,42 @@ function pagesDispatch_(input, config) {
       typeof identity.sub !== 'string' || !identity.sub ||
       (config.subject && identity.sub !== config.subject)) return denied;
 
-  return {ok: true, data: readDashboard_(config.sheet)};
+  const data = readDashboard_(config.sheet);
+  const token = signPagesValue_(['dot-pages-session-token-v1', Utilities.getUuid(), Utilities.getUuid()], config);
+  updatePagesSession_(config, 'issue', token);
+  return {ok: true, data, token};
+}
+
+function updatePagesSession_(config, action, token) {
+  if (!hexToken_(token)) return false;
+  const hash = signPagesValue_(['dot-pages-session-v1', token, config.origin,
+    config.clientId, config.owner, config.subject, config.sheet.sheetId, config.sheet.ranges], config);
+  const lock = LockService.getScriptLock();
+  lock.waitLock(5000);
+  try {
+    const now = Date.now();
+    const sessions = loadPagesSessions_(config.props).filter(session =>
+      hexToken_(session?.hash) && Number.isSafeInteger(session.expiresAt) && session.expiresAt > now);
+    const existing = sessions.findIndex(session => session.hash === hash);
+    if (action !== 'issue' && existing < 0) return false;
+    if (existing >= 0) sessions.splice(existing, 1);
+    if (action !== 'logout') sessions.push({hash, expiresAt: now + PAGES_SESSION_IDLE_MS_});
+    config.props.setProperty(PAGES_SESSION_PROPERTY_, JSON.stringify(sessions.slice(-PAGES_SESSION_LIMIT_)));
+    return true;
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function loadPagesSessions_(properties) {
+  const raw = properties.getProperty(PAGES_SESSION_PROPERTY_);
+  if (!raw) return [];
+  try {
+    const sessions = JSON.parse(raw);
+    return Array.isArray(sessions) ? sessions : [];
+  } catch (_) {
+    return [];
+  }
 }
 
 function hexToken_(value) {
@@ -73,9 +120,13 @@ function hexToken_(value) {
 }
 
 function signState_(prefix, binding, config) {
-  const message = JSON.stringify(['dot-pages-oauth-v1', prefix, binding, config.origin,
-    config.clientId, config.owner, config.subject]);
-  return hexBytes_(Utilities.computeHmacSha256Signature(message, config.secret, Utilities.Charset.UTF_8));
+  return signPagesValue_(['dot-pages-oauth-v1', prefix, binding, config.origin,
+    config.clientId, config.owner, config.subject], config);
+}
+
+function signPagesValue_(value, config) {
+  return hexBytes_(Utilities.computeHmacSha256Signature(
+    JSON.stringify(value), config.secret, Utilities.Charset.UTF_8));
 }
 
 function hexBytes_(bytes) {

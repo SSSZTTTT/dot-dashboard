@@ -26,7 +26,7 @@ const pagesHtml = source
   .replace('<p id="message" role="status">本人確認を待っています。</p>',
     '<p id="message" role="status">本人確認を待っています。</p>\n' +
     '    <button id="login" type="button" hidden>Google でログイン</button>\n' +
-    '    <button id="clear" type="button" hidden>表示を閉じる</button>')
+    '    <button id="clear" type="button" hidden>ログアウト</button>')
   .replace('h3{', 'button{margin-top:12px;padding:10px 14px;min-height:44px;border:1px solid var(--line);border-radius:8px;background:var(--cyan);color:var(--bg);font:inherit;font-weight:700;cursor:pointer}\nbutton:disabled{opacity:.6}\nh3{')
   .split(marker)[0] + pages + '\ninitPages();\n</script>\n</body>\n</html>\n';
 writeFileSync(file('pages/index.html'), pagesHtml);
