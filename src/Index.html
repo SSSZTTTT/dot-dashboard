@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="ja" data-mode="production">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Dot ダッシュボード</title>
+<style>
+:root{color-scheme:dark;--bg:#10161e;--panel:#18232e;--line:#2d3e4d;--muted:#afbfcd;--cyan:#9ce7e0;--amber:#ffd68e;--red:#ffaaaa}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:#eef4f8;font:16px/1.55 system-ui,sans-serif}
+main{max-width:1080px;margin:auto;padding:clamp(16px,4vw,48px)}
+header{padding-bottom:20px;border-bottom:1px solid var(--line)}
+h1{font-size:clamp(27px,6vw,44px);letter-spacing:-.04em;margin:6px 0}
+h2{font-size:18px;margin:0 0 12px}
+h3{font-size:16px;margin:0;overflow-wrap:anywhere}
+#mode{display:inline-block;color:var(--cyan);background:#203a3f;border-radius:6px;padding:3px 9px;font-size:13px;font-weight:700}
+#message{color:var(--muted);margin:10px 0 0}
+.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px;padding-top:22px}
+section{min-width:0}
+ul{display:grid;gap:8px;margin:0;padding:0;list-style:none}
+li,.empty{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:13px 14px}
+dl{margin:8px 0 0;display:grid;grid-template-columns:auto minmax(0,1fr);gap:3px 10px;font-size:14px}
+dt{color:var(--muted)}
+dd{margin:0;overflow-wrap:anywhere}
+.state{display:inline-block;font-size:13px;font-weight:700;color:var(--cyan);margin-top:5px}
+.state[data-tone="warn"]{color:var(--amber)}
+.state[data-tone="bad"]{color:var(--red)}
+.empty{color:var(--muted);margin:0}
+[hidden]{display:none!important}
+@media(max-width:790px){.grid{grid-template-columns:1fr;gap:22px}}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <span id="mode">本人専用</span>
+    <h1>Dot ダッシュボード</h1>
+    <p id="message" role="status">本人確認を待っています。</p>
+  </header>
+  <div id="dashboard" class="grid" hidden>
+    <section><h2>要対応・期限</h2><div id="actions"></div></section>
+    <section><h2>見守り中</h2><div id="watches"></div></section>
+    <section><h2>スケジュール稼働状況</h2><div id="schedules"></div></section>
+  </div>
+  <noscript>表示には JavaScript が必要です。</noscript>
+</main>
+<script>
+'use strict';
+const states = {
+  ok: ['正常', 'good'],
+  unchanged: ['変化なし', 'good'],
+  not_run: ['未実行', 'warn'],
+  unverified: ['結果未確認', 'warn'],
+  failed: ['失敗', 'bad']
+};
+const messages = {
+  AUTH_REQUIRED: '本人確認ができませんでした。専用の Google アカウントで開いてください。',
+  UNCONFIGURED: '本人用ダッシュボードの接続設定が完了していません。',
+  READ_FAILED: '読み込みに失敗しました。ページを開き直してください。'
+};
+const dateFormatter = new Intl.DateTimeFormat('ja-JP', {
+  timeZone: 'Asia/Tokyo', year: 'numeric', month: '2-digit', day: '2-digit',
+  hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
+});
+const message = document.getElementById('message');
+const dashboard = document.getElementById('dashboard');
+function element(tag, value) {
+  const node = document.createElement(tag);
+  if (value !== undefined) node.textContent = value;
+  return node;
+}
+function field(list, label, value, date = false) {
+  const detail = element('dd');
+  if (date && value) {
+    const time = element('time', dateFormatter.format(new Date(value)));
+    time.dateTime = value;
+    detail.append(time);
+  } else {
+    detail.textContent = value || '—';
+  }
+  list.append(element('dt', label), detail);
+}
+function renderList(id, rows, empty, describe) {
+  const target = document.getElementById(id);
+  if (!rows.length) {
+    const note = element('p', empty);
+    note.className = 'empty';
+    target.replaceChildren(note);
+    return;
+  }
+  const list = element('ul');
+  for (const row of rows) {
+    const item = element('li');
+    item.append(element('h3', row.title));
+    const details = element('dl');
+    describe(row, details, item);
+    item.append(details);
+    list.append(item);
+  }
+  target.replaceChildren(list);
+}
+function render(data, demo) {
+  renderList('actions', data.actions, '要対応の項目はありません。', (row, details) => {
+    field(details, '期限', row.dueAt, true);
+    field(details, '対応', row.reason);
+  });
+  renderList('watches', data.watches, '見守り中の項目はありません。', (row, details) => {
+    field(details, '最終確認', row.checkedAt, true);
+    field(details, '次回', row.nextAt, true);
+    field(details, '理由', row.reason);
+  });
+  renderList('schedules', data.schedules, '表示対象のスケジュールはありません。', (row, details, item) => {
+    const [label, tone] = states[row.state];
+    const status = element('span', label);
+    status.className = 'state';
+    status.dataset.tone = tone;
+    item.append(status);
+    field(details, '最終実行', row.lastRunAt, true);
+    field(details, '次回予定', row.nextAt, true);
+  });
+  message.textContent = demo ? 'すべて架空の項目です。時刻は日本時間（JST）です。'
+    : 'この画面を開いた時点の情報です。時刻は日本時間（JST）です。';
+  dashboard.hidden = false;
+}
+function unavailable(code) {
+  dashboard.hidden = true;
+  message.textContent = messages[code] || messages.READ_FAILED;
+}
+/* DEMO_BRANCH */
+if (globalThis.google?.script?.run) {
+  message.textContent = '本人確認と読み込みを行っています…';
+  google.script.run.withSuccessHandler(result => {
+    if (result?.ok !== true) {
+      unavailable(result?.code);
+      return;
+    }
+    try { render(result.data, false); } catch (_) { unavailable('READ_FAILED'); }
+  }).withFailureHandler(() => unavailable('READ_FAILED')).getDashboard();
+} else {
+  unavailable('UNCONFIGURED');
+}
+</script>
+</body>
+</html>
