@@ -21,7 +21,10 @@ fixture = {
                'progress': {'visible': True, 'kind': '作業', 'stage': '進行中', 'at': '2026-12-11T07:00:00+09:00',
                             'confirmed': [{'stage': '進行中', 'at': '2026-12-11T07:00:00+09:00', 'done': 3, 'total': 5}]}},
               {'title': '毎日の定期実行', 'label': '正常', 'state': 'ok', 'frequency': '毎日'},
-              {'title': '完結した確認', 'label': '正常', 'state': 'ok', 'progress': {'visible': False}}]
+              {'title': '完結した確認', 'label': '正常', 'state': 'ok', 'progress': {'visible': False}},
+              {'title': '配送の初回確認', 'label': '正常', 'state': 'ok',
+               'progress': {'visible': True, 'kind': '配送', 'stage': '更新なし',
+                            'at': '2026-12-11T07:00:00+09:00', 'confirmed': []}}]
 }
 with sync_playwright() as playwright:
     binary = r'C:\Program Files\Google\Chrome\Application\chrome.exe' if os.name == 'nt' else '/usr/bin/chromium'
@@ -81,18 +84,25 @@ with sync_playwright() as playwright:
                         assert page.locator('#dashboard').is_hidden()
                     else:
                         page.locator('#dashboard').wait_for(state='visible')
-                        assert page.locator('.state').all_text_contents() == ['一部未確認', '正常', '正常', '正常']
+                        assert page.locator('.state').all_text_contents() == ['一部未確認', '正常', '正常', '正常', '正常']
                         assert page.locator('details[open]').count() == 0
-                        assert page.locator('summary .meter:visible').count() == 2
-                        assert page.locator('summary .meter .on').count() == 1
+                        assert page.locator('summary .meter:visible').count() == 3
+                        assert page.locator('summary .milestones .current').inner_text() == '配達'
+                        assert page.locator('.rail .fill').evaluate('el => el.style.width') == '75%'
+                        assert page.locator('.stop.recorded').all_text_contents() == ['発送']
+                        unknown = page.locator('summary').last
+                        assert unknown.locator('.rail').is_visible()
+                        assert unknown.locator('.fill,.current,.recorded').count() == 0
+                        assert '配送段階は未確認' in unknown.inner_text()
+                        assert unknown.locator('.next').inner_text() == '不明'
+                        assert page.locator('summary .next .clock').count() == 4
                         assert page.locator('summary .meter progress').count() == 1
                         assert page.locator('summary').nth(2).locator('.stage,.meter').count() == 0
                         assert page.locator('summary').nth(3).locator('.stage,.meter').count() == 0
                         assert page.locator('#tasks img').count() == 0
                         assert 'シート最終反映' in page.locator('#message').inner_text()
                         assert '画面取得' in page.locator('#message').inner_text()
-                        page.get_by_role('button', name='進捗 2').tap()
-                        assert page.locator('.route').inner_text() == '発送済み → 国内配送'
+                        page.get_by_role('button', name='進捗 3').tap()
                         assert '取得失敗' in page.locator('.stage').first.inner_text()
                         assert page.locator('progress').count() == 1
                         assert page.locator('progress').get_attribute('value') == '3'
@@ -100,6 +110,7 @@ with sync_playwright() as playwright:
                         assert page.locator('.info').first.is_hidden()
                         page.locator('summary').first.tap()
                         assert page.locator('.info').first.is_visible()
+                        assert page.locator('.log').first.locator('li span').all_text_contents() == ['発送済み','国内配送','取得失敗']
                         assert page.locator('.run').first.locator('li').count() == 3
                         assert page.evaluate('document.documentElement.scrollWidth === innerWidth')
                         page.get_by_role('button', name='待機中 1').tap()
@@ -107,6 +118,8 @@ with sync_playwright() as playwright:
                         page.get_by_role('button', name='要確認 1').tap()
                         assert page.locator('h3').all_text_contents() == ['架空の要対応']
                         page.get_by_role('button', name='次回予定 1').tap()
+                        assert page.locator('.next').inner_text() == '12/15 18:00'
+                        assert '次回確認' in page.locator('.next time').get_attribute('aria-label')
                         assert page.locator('.next time').inner_text() == '12/15 18:00'
                         page.locator('#refresh').tap()
                         page.locator('#dashboard').wait_for(state='visible')
@@ -120,6 +133,13 @@ with sync_playwright() as playwright:
                         assert second.goto(origin + '/').ok
                         second.locator('#dashboard').wait_for(state='visible')
                         assert calls[-1] == 'resume'
+                        for kind, stage, expected in [('配送', '国際輸送', '40%'), ('配送', '配達完了', '100%'),
+                                                      ('作業', '確認待ち', '66.6667%')]:
+                            result = page.evaluate("""([kind,stage]) => {
+                              const bar = milestoneBar(kind === '配送', [{stage}]);
+                              return bar.querySelector('.fill').style.width;
+                            }""", [kind, stage])
+                            assert result == expected, result
                         second.get_by_role('button', name='ログアウト').tap()
                         second.get_by_text('Google アカウントで本人確認してください。').wait_for()
                         assert 'logout' in calls

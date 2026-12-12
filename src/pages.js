@@ -135,11 +135,44 @@ function resetView() {
 }
 
 const workSteps = ['未着手', '進行中', '確認待ち', '完了'];
-// Highlight only the last reported phase. Missing scans are not completed phases.
-const deliverySteps = [
-  ['受付'], ['発送済み'], ['輸送中', '国際輸送'], ['日本到着', '通関中', '通関完了'],
-  ['国内配送', '配達中'], ['配達完了']
-];
+function deliverySteps(confirmed) {
+  const steps = [['受付'], ['発送', '発送済み'], ['輸送', '輸送中', '国際輸送']];
+  if (confirmed.some(e => ['国際輸送', '日本到着', '通関中', '通関完了'].includes(e.stage))) {
+    steps.push(['到着・通関', '日本到着', '通関中', '通関完了']);
+  }
+  return [...steps, ['配達', '国内配送', '配達中'], ['完了', '配達完了']];
+}
+
+// The line shows position in the process. Only recorded milestones get a solid dot.
+function milestoneBar(delivery, confirmed) {
+  const steps = delivery ? deliverySteps(confirmed) : workSteps.map(label => [label]);
+  const current = confirmed[confirmed.length - 1]?.stage;
+  const index = steps.findIndex(step => step.includes(current));
+  const bar = element('div');
+  bar.className = 'meter milestones';
+  bar.setAttribute('role', 'img');
+  bar.setAttribute('aria-label', (delivery ? '配送' : '作業') + 'の進捗　' +
+    (index < 0 ? '段階は未確認' : current) + '。' + steps.map(step => step[0]).join('、'));
+  bar.style.setProperty('--stops', steps.length);
+  const rail = element('span');
+  rail.className = 'rail';
+  if (index >= 0) {
+    const fill = element('span');
+    fill.className = 'fill';
+    fill.style.width = (index * 100 / (steps.length - 1)) + '%';
+    rail.append(fill);
+  }
+  bar.append(rail);
+  steps.forEach((step, i) => {
+    const stop = element('span');
+    stop.className = 'stop';
+    if (i === index) stop.classList.add('current');
+    else if (i < index && confirmed.some(event => step.includes(event.stage))) stop.classList.add('recorded');
+    stop.append(element('i'), element('span', step[0]));
+    bar.append(stop);
+  });
+  return bar;
+}
 const icons = {
   clock: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0M12 7v5l3 2',
   mail: 'M3 5h18v14H3zM3 6l9 7 9-7',
@@ -171,11 +204,12 @@ function progressView(record, summary, info) {
   const delivery = kind === '配送';
   const line = element('div');
   line.className = 'stage';
-  line.append(icon(delivery ? 'box' : 'work'), element('strong', kind + ' · ' + (latest?.stage || stage)));
+  const caption = latest ? kind + ' · ' + latest.stage : kind + '段階は未確認';
+  line.append(icon(delivery ? 'box' : 'work'), element('strong', caption));
   const counted = !delivery && latest && Number.isInteger(latest.total) && latest.total > 0 &&
     Number.isInteger(latest.done) && latest.done >= 0 && latest.done <= latest.total;
   if (counted) line.append(element('span', latest.done + ' / ' + latest.total));
-  if (latest && latest.stage !== stage) {
+  if (latest?.stage !== stage) {
     const event = element('span', stage);
     event.className = 'event';
     line.append(event);
@@ -183,28 +217,19 @@ function progressView(record, summary, info) {
   if (stage === '取得失敗' || stage === '要確認') line.lastElementChild.classList.add('warning');
   line.append(timestamp(at));
   summary.append(line);
-  if (latest) {
+  if (counted) {
     const meter = element('div');
     meter.className = 'meter';
-    if (counted) {
-      const bar = element('progress');
-      bar.max = latest.total;
-      bar.value = latest.done;
-      bar.setAttribute('aria-label', '完了数');
-      meter.append(bar);
-    } else {
-      meter.setAttribute('aria-label', latest.stage);
-      meter.setAttribute('role', 'img');
-      const steps = delivery ? deliverySteps : workSteps.map(label => [label]);
-      steps.forEach(labels => {
-        const segment = element('i');
-        if (labels.includes(latest.stage)) segment.className = 'on';
-        meter.append(segment);
-      });
-    }
+    const bar = element('progress');
+    bar.max = latest.total;
+    bar.value = latest.done;
+    bar.setAttribute('aria-label', '完了数');
+    meter.append(bar);
     summary.append(meter);
+  } else {
+    summary.append(milestoneBar(delivery, confirmed));
   }
-  if (latest && !delivery) {
+  if (counted) {
     const path = element('ol');
     path.className = 'path';
     workSteps.forEach(label => {
@@ -213,12 +238,6 @@ function progressView(record, summary, info) {
       path.append(step);
     });
     info.append(path);
-  }
-  if (delivery && confirmed.length > 1) {
-    const path = element('div');
-    path.className = 'route';
-    path.textContent = confirmed.slice(-3).map(event => event.stage).join(' → ');
-    summary.append(path);
   }
   const log = element('ol');
   log.className = 'log';
@@ -246,8 +265,13 @@ function card(row) {
   next.append(icon(row.waiting ? 'mail' : 'clock'));
   const tracked = row.progress?.visible === true;
   if (row.waiting) next.append('待機中（メール受信時）');
-  else if (row.nextAt) next.append(tracked ? '次回確認' : '次回予定', timestamp(row.nextAt));
-  else next.append('次回予定　不明');
+  else {
+    const label = tracked ? '次回確認' : '次回予定';
+    const value = row.nextAt ? timestamp(row.nextAt) : element('span', '不明');
+    value.setAttribute('aria-label', label + ' ' + (value.title || '不明'));
+    value.title = value.getAttribute('aria-label');
+    next.append(value);
+  }
   next.append(icon('chev'));
   summary.append(line, next);
   const info = element('div');
