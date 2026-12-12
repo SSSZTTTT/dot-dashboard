@@ -60,14 +60,17 @@ h3{font-size:14px;line-height:1.5;font-weight:600;overflow-wrap:anywhere}
 .next svg,.stage svg{width:15px;height:15px}
 .next .chev{margin-left:auto;color:#8d98a9}
 details[open] .chev{transform:rotate(180deg)}
-.stage{gap:4px 6px;flex-wrap:wrap;font-size:12px;line-height:18px;margin-top:10px;color:var(--blue)}
-.stage .event{color:var(--sub);border-left:1px solid #455063;padding-left:6px}
-.stage .warning{color:var(--amber)}
+.stage,.check{display:flex;align-items:center;gap:4px 6px;flex-wrap:wrap;font-size:12px;line-height:18px;margin-top:9px;color:var(--sub)}
+.stage strong,.stage svg{color:var(--blue)}
+.stage.unknown strong,.stage.unknown svg{color:var(--sub)}
+.check{margin-top:8px}
+.check strong{color:var(--text);font-weight:500}
+.check .warning{color:var(--amber)}
 .log{display:grid;gap:4px;margin-top:10px}
 .log li{color:var(--sub);font-size:12px}
 .log li{display:flex;justify-content:space-between}
 .stage strong{font-weight:600}
-.stage time{margin-left:auto;color:var(--sub);font-size:11px}
+.stage time,.check time{margin-left:auto;color:var(--sub);font-size:11px;white-space:nowrap}
 .meter{gap:4px;margin-top:7px}
 .milestones{display:grid;grid-template-columns:repeat(var(--stops),minmax(0,1fr));gap:0;position:relative;margin:12px -6px 0}
 .rail{position:absolute;inset:5px calc(50% / var(--stops)) auto;height:5px;background:#414c5d;border-radius:6px}
@@ -329,20 +332,16 @@ function progressView(record, summary, info) {
   const {kind, stage, at, confirmed} = record;
   const latest = confirmed[confirmed.length - 1];
   const delivery = kind === '配送';
+  // A later check can leave the last confirmed milestone and its timestamp unchanged.
   const line = element('div');
   line.className = 'stage';
-  const caption = latest ? kind + ' · ' + latest.stage : kind + '段階は未確認';
-  line.append(icon(delivery ? 'box' : 'work'), element('strong', caption));
+  line.append(icon(delivery ? 'box' : 'work'), element('span', delivery ? '到達段階' : '作業段階'),
+    element('strong', latest?.stage || '未確認'));
+  if (!latest) line.classList.add('unknown');
   const counted = !delivery && latest && Number.isInteger(latest.total) && latest.total > 0 &&
     Number.isInteger(latest.done) && latest.done >= 0 && latest.done <= latest.total;
   if (counted) line.append(element('span', latest.done + ' / ' + latest.total));
-  if (latest?.stage !== stage) {
-    const event = element('span', stage);
-    event.className = 'event';
-    line.append(event);
-  }
-  if (stage === '取得失敗' || stage === '要確認') line.lastElementChild.classList.add('warning');
-  line.append(timestamp(at));
+  if (latest) line.append(timestamp(latest.at));
   summary.append(line);
   if (counted) {
     const meter = element('div');
@@ -356,6 +355,13 @@ function progressView(record, summary, info) {
   } else {
     summary.append(milestoneBar(delivery, confirmed));
   }
+  const check = element('div');
+  check.className = 'check';
+  const outcome = latest && latest.stage === stage ? '段階を確認' : stage || '未確認';
+  const result = element('strong', outcome);
+  if (stage === '取得失敗' || stage === '要確認') result.className = 'warning';
+  check.append(element('span', '直近の確認'), result, timestamp(at));
+  summary.append(check);
   if (counted) {
     const path = element('ol');
     path.className = 'path';
@@ -382,15 +388,16 @@ function card(row) {
   const summary = element('summary');
   const line = element('div');
   line.className = 'statusline';
-  const status = element('span', row.cancelled ? '中止' : row.label);
+  const tracked = row.progress?.visible === true;
+  const status = element('span', row.cancelled ? '中止' : tracked ? '実行 · ' + row.label : row.label);
   status.className = 'state';
-  status.dataset.tone = row.state === 'failed' ? 'bad' : row.review ? 'warn' :
+  const reviewRun = row.review && !(tracked && ['ok', 'unchanged'].includes(row.state));
+  status.dataset.tone = row.state === 'failed' ? 'bad' : reviewRun ? 'warn' :
     row.state === 'not_run' ? 'idle' : 'good';
   line.append(element('h3', row.title), status);
   const next = element('div');
   next.className = 'next';
   next.append(icon(row.waiting ? 'mail' : 'clock'));
-  const tracked = row.progress?.visible === true;
   if (row.waiting) next.append('待機中（メール受信時）');
   else {
     const label = tracked ? '次回確認' : '次回予定';
@@ -410,8 +417,8 @@ function card(row) {
   const timeline = element('ol');
   timeline.className = 'run';
   timeline.setAttribute('aria-label', '実行状況');
-  for (const [label, value, fallback] of [['最終起動', row.lastRunAt, '記録なし'], ['結果確認', row.checkedAt, '記録なし'],
-    ['次回予定', row.nextAt, row.waiting ? 'メール待機' : '不明']]) {
+  for (const [label, value, fallback] of [['最終起動', row.lastRunAt, '記録なし'], ['実行結果確認', row.checkedAt, '記録なし'],
+    [tracked ? '次回確認' : '次回予定', row.nextAt, row.waiting ? 'メール待機' : '不明']]) {
     const step = element('li', label);
     step.append(value ? timestamp(value) : element('span', fallback));
     timeline.append(step);
