@@ -32,7 +32,7 @@ function taskState_(label) {
 
 // Join optional milestones by exact, unique task name. Only allowlisted fields leave GAS.
 function attachProgress_(tasks, rows) {
-  const header = ['タスク名', '区分', '進捗', '記録日時（JST）', '完了数（任意）', '総数（任意）'];
+  const header = ['タスク名', '区分', '進捗', '記録日時（JST）', '完了数（任意）', '総数（任意）', 'バー表示'];
   if (!header.every((key, i) => rows?.[0]?.[i] === key)) return false;
   const paths = new Map([
     ['配送', ['受付', '発送済み', '輸送中', '国際輸送', '日本到着', '通関中', '通関完了', '国内配送', '配達中', '配達完了']],
@@ -44,20 +44,24 @@ function attachProgress_(tasks, rows) {
   for (const task of tasks) byName.set(task.title, byName.has(task.title) ? null : task);
   for (const row of rows.slice(1)) {
     if (!row.some(v => String(v ?? '').trim())) continue;
-    const [name, kind, stage, stamp, done = '', total = ''] = row.map(v => String(v ?? '').trim());
+    const [name, kind, stage, stamp, done = '', total = '', decision = ''] = row.map(v => String(v ?? '').trim());
     if (!byName.has(name) && name) continue; // archived task
     const task = byName.get(name);
     const at = taskTime_(stamp);
     const counted = done !== '' || total !== '';
     const confirmed = paths.get(kind)?.includes(stage);
     if (!task || !at || !paths.has(kind) ||
-        !(confirmed || ['保留', '要確認', '更新なし', '取得失敗'].includes(stage)) ||
+        !(confirmed || ['保留', '要確認', '更新なし', '取得失敗', '中止'].includes(stage)) ||
         (counted && (kind !== '作業' || !confirmed || !/^\d{1,7}$/.test(done) ||
           !/^[1-9]\d{0,6}$/.test(total) || +done > +total))) {
       valid = false;
       continue;
     }
     const progress = {kind, stage, at};
+    if (decision) {
+      if (!['表示', '非表示'].includes(decision)) valid = false;
+      progress.visible = decision === '表示';
+    }
     if (counted) Object.assign(progress, {done: Number(done), total: Number(total)});
     if (!history.has(task)) history.set(task, []);
     history.get(task).push(progress);
@@ -66,16 +70,24 @@ function attachProgress_(tasks, rows) {
     events.sort((a,b) => a.at.localeCompare(b.at));
     const latest = events[events.length - 1];
     const confirmed = [];
+    let visible = false;
     for (const event of events) {
-      if (event.kind !== latest.kind) { confirmed.length = 0; continue; }
+      if (event.kind !== latest.kind || event.stage === '中止') {
+        visible = false;
+        confirmed.length = 0;
+        continue;
+      }
+      if (event.visible !== undefined) visible = event.visible;
+      if (!visible) { confirmed.length = 0; continue; }
       if (!paths.get(event.kind).includes(event.stage)) continue;
       const previous = confirmed[confirmed.length - 1];
       if (previous && (['完了', '配達完了'].includes(previous.stage) ||
           ['未着手', '受付', '発送済み'].includes(event.stage))) confirmed.length = 0;
       confirmed.push(event);
     }
-    task.progress = {...latest, confirmed: confirmed.slice(-10)};
     if (['要確認', '取得失敗'].includes(latest.stage)) task.review = true;
+    if (visible) task.progress = {...latest, visible, confirmed: confirmed.slice(-10)};
+    else if (latest.stage === '中止') task.cancelled = true;
   }
   return valid;
 }
@@ -84,7 +96,7 @@ function readDashboard_({sheetId, ranges}) {
   const expected = [['状態'], ['タスク名', '実行時刻・頻度', '次回実行予定（JST）', '最終起動記録（JST）'],
     ['直近実行結果'], ['結果確認日時（JST）']];
   const result = Sheets.Spreadsheets.Values.batchGet(sheetId, {
-    ranges: ranges.concat("'進捗記録'!A4:F"), majorDimension: 'ROWS', valueRenderOption: 'FORMATTED_VALUE'
+    ranges: ranges.concat("'進捗記録'!A4:G"), majorDimension: 'ROWS', valueRenderOption: 'FORMATTED_VALUE'
   });
   if (result.valueRanges?.length !== expected.length + 2) throw new Error('Unexpected response');
   const meta = result.valueRanges[expected.length].values;

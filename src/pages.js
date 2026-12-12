@@ -135,6 +135,11 @@ function resetView() {
 }
 
 const workSteps = ['未着手', '進行中', '確認待ち', '完了'];
+// Highlight only the last reported phase. Missing scans are not completed phases.
+const deliverySteps = [
+  ['受付'], ['発送済み'], ['輸送中', '国際輸送'], ['日本到着', '通関中', '通関完了'],
+  ['国内配送', '配達中'], ['配達完了']
+];
 const icons = {
   clock: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0M12 7v5l3 2',
   mail: 'M3 5h18v14H3zM3 6l9 7 9-7',
@@ -178,7 +183,7 @@ function progressView(record, summary, info) {
   if (stage === '取得失敗' || stage === '要確認') line.lastElementChild.classList.add('warning');
   line.append(timestamp(at));
   summary.append(line);
-  if (latest && !delivery) {
+  if (latest) {
     const meter = element('div');
     meter.className = 'meter';
     if (counted) {
@@ -190,13 +195,16 @@ function progressView(record, summary, info) {
     } else {
       meter.setAttribute('aria-label', latest.stage);
       meter.setAttribute('role', 'img');
-      workSteps.forEach(label => {
+      const steps = delivery ? deliverySteps : workSteps.map(label => [label]);
+      steps.forEach(labels => {
         const segment = element('i');
-        if (label === latest.stage) segment.className = 'on';
+        if (labels.includes(latest.stage)) segment.className = 'on';
         meter.append(segment);
       });
     }
     summary.append(meter);
+  }
+  if (latest && !delivery) {
     const path = element('ol');
     path.className = 'path';
     workSteps.forEach(label => {
@@ -228,7 +236,7 @@ function card(row) {
   const summary = element('summary');
   const line = element('div');
   line.className = 'statusline';
-  const status = element('span', row.label);
+  const status = element('span', row.cancelled ? '中止' : row.label);
   status.className = 'state';
   status.dataset.tone = row.state === 'failed' ? 'bad' : row.review ? 'warn' :
     row.state === 'not_run' ? 'idle' : 'good';
@@ -236,8 +244,9 @@ function card(row) {
   const next = element('div');
   next.className = 'next';
   next.append(icon(row.waiting ? 'mail' : 'clock'));
+  const tracked = row.progress?.visible === true;
   if (row.waiting) next.append('待機中（メール受信時）');
-  else if (row.nextAt) next.append(row.progress ? '次回確認' : '次回予定', timestamp(row.nextAt));
+  else if (row.nextAt) next.append(tracked ? '次回確認' : '次回予定', timestamp(row.nextAt));
   else next.append('次回予定　不明');
   next.append(icon('chev'));
   summary.append(line, next);
@@ -246,14 +255,13 @@ function card(row) {
   const frequency = element('p');
   frequency.append(element('span', '実行頻度'), element('span', row.frequency));
   info.append(frequency);
-  if (row.progress) progressView(row.progress, summary, info);
+  if (tracked) progressView(row.progress, summary, info);
   const timeline = element('ol');
   timeline.className = 'run';
   timeline.setAttribute('aria-label', '実行状況');
   for (const [label, value, fallback] of [['最終起動', row.lastRunAt, '記録なし'], ['結果確認', row.checkedAt, '記録なし'],
     ['次回予定', row.nextAt, row.waiting ? 'メール待機' : '不明']]) {
     const step = element('li', label);
-    if (value && label !== '次回予定') step.className = 'done';
     step.append(value ? timestamp(value) : element('span', fallback));
     timeline.append(step);
   }
@@ -268,7 +276,7 @@ function showDashboard(data) {
   const groups = [
     ['all', 'すべて', data.tasks],
     ['review', '要確認', data.tasks.filter(row => row.review)],
-    ['progress', '進捗', data.tasks.filter(row => row.progress)
+    ['progress', '進捗', data.tasks.filter(row => row.progress?.visible === true)
       .sort((a,b) => Date.parse(b.progress.at) - Date.parse(a.progress.at))],
     ['upcoming', '次回予定', data.tasks.filter(row => row.nextAt)
       .sort((a, b) => Date.parse(a.nextAt) - Date.parse(b.nextAt))],

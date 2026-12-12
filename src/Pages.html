@@ -80,12 +80,8 @@ progress::-webkit-progress-value{background:var(--accent)}
 .info{border-top:1px solid var(--line);padding:12px 13px;font-size:12px}
 .info p{display:flex;gap:12px;overflow-wrap:anywhere}
 .info p span:first-child{color:var(--sub);flex:none}
-.run{margin:12px 0 0;gap:0}
-.run li{position:relative;flex:1;min-width:0;padding-top:14px}
-.run li:before{content:'';position:absolute;top:3px;left:0;right:0;height:1px;background:#394455}
-.run li:last-child:before{display:none}
-.run li:after{content:'';position:absolute;top:0;left:0;width:6px;height:6px;border-radius:50%;background:#202632;box-shadow:0 0 0 2px var(--card);border:1px solid #778292}
-.run li.done:after{background:var(--accent);border-color:var(--accent)}
+.run{margin:10px 0 0;gap:4px}
+.run li{min-width:0}
 .run time,.run li span{display:block;margin-top:2px;font-size:12px;color:#dce3ef}
 .empty{color:var(--sub);text-align:center;padding:40px 0}
 @media(hover:hover){summary:hover,#clear:hover,#refresh:hover{background:#171c24}nav button:hover{color:white}}

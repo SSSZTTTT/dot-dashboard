@@ -13,13 +13,15 @@ fixture = {
     'fetchedAt': '2026-12-11T09:00:00+09:00',
     'tasks': [{'title': '架空の要対応', 'label': '一部未確認', 'state': 'unverified', 'review': True,
                'frequency': '<img src=x>', 'waiting': True, 'nextAt': '',
-               'progress': {'kind': '配送', 'stage': '取得失敗', 'at': '2026-12-11T08:45:00+09:00',
+               'progress': {'visible': True, 'kind': '配送', 'stage': '取得失敗', 'at': '2026-12-11T08:45:00+09:00',
                             'confirmed': [{'stage': '発送済み', 'at': '2026-12-09T08:00:00+09:00'},
                                           {'stage': '国内配送', 'at': '2026-12-10T10:00:00+09:00'}]}},
               {'title': '架空の予定', 'label': '正常', 'state': 'ok', 'review': False,
                'nextAt': '2026-12-15T18:00:00+09:00',
-               'progress': {'kind': '作業', 'stage': '進行中', 'at': '2026-12-11T07:00:00+09:00',
-                            'confirmed': [{'stage': '進行中', 'at': '2026-12-11T07:00:00+09:00', 'done': 3, 'total': 5}]}}]
+               'progress': {'visible': True, 'kind': '作業', 'stage': '進行中', 'at': '2026-12-11T07:00:00+09:00',
+                            'confirmed': [{'stage': '進行中', 'at': '2026-12-11T07:00:00+09:00', 'done': 3, 'total': 5}]}},
+              {'title': '毎日の定期実行', 'label': '正常', 'state': 'ok', 'frequency': '毎日'},
+              {'title': '完結した確認', 'label': '正常', 'state': 'ok', 'progress': {'visible': False}}]
 }
 with sync_playwright() as playwright:
     binary = r'C:\Program Files\Google\Chrome\Application\chrome.exe' if os.name == 'nt' else '/usr/bin/chromium'
@@ -79,7 +81,13 @@ with sync_playwright() as playwright:
                         assert page.locator('#dashboard').is_hidden()
                     else:
                         page.locator('#dashboard').wait_for(state='visible')
-                        assert page.locator('.state').all_text_contents() == ['一部未確認', '正常']
+                        assert page.locator('.state').all_text_contents() == ['一部未確認', '正常', '正常', '正常']
+                        assert page.locator('details[open]').count() == 0
+                        assert page.locator('summary .meter:visible').count() == 2
+                        assert page.locator('summary .meter .on').count() == 1
+                        assert page.locator('summary .meter progress').count() == 1
+                        assert page.locator('summary').nth(2).locator('.stage,.meter').count() == 0
+                        assert page.locator('summary').nth(3).locator('.stage,.meter').count() == 0
                         assert page.locator('#tasks img').count() == 0
                         assert 'シート最終反映' in page.locator('#message').inner_text()
                         assert '画面取得' in page.locator('#message').inner_text()
