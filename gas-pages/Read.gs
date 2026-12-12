@@ -1,4 +1,4 @@
-// Only the active task list is read. Never accept a range or file ID from the browser.
+// Only fixed dashboard ranges are read. Never accept a range or file ID from the browser.
 function sheetConfig_(properties) {
   const sheetId = (properties.getProperty('DOT_TASKS_SHEET_ID') || '').trim();
   if (!/^[\w-]{10,}$/.test(sheetId)) return null;
@@ -154,20 +154,44 @@ function attachProgress_(tasks, rows, definitions) {
   return valid;
 }
 
+// Send only relative ranks for uniquely matched active cards.
+function attachCardOrder_(tasks, rows) {
+  if (rows?.[0]?.[0] !== 'タスク名' || rows[0][1] !== '表示順') return;
+  const unique = new Map();
+  for (const task of tasks) unique.set(task.title, unique.has(task.title) ? null : task);
+  const ranks = new Map();
+  for (const [name, value] of rows.slice(1)) {
+    const task = unique.get(String(name ?? '').trim());
+    if (!task) continue;
+    const raw = String(value ?? '').trim();
+    const rank = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(raw) ? Number(raw) : NaN;
+    ranks.set(task, ranks.has(task) ? NaN : rank);
+  }
+  const levels = [...new Set([...ranks.values()].filter(Number.isFinite))].sort((a, b) => a - b);
+  for (const [task, rank] of ranks) {
+    if (Number.isFinite(rank)) task.order = levels.indexOf(rank);
+  }
+}
+
 function readDashboard_({sheetId, ranges}) {
   const expected = [['状態'], ['タスク名', '実行時刻・頻度', '次回実行予定（JST）', '最終起動記録（JST）'],
     ['直近実行結果'], ['結果確認日時（JST）']];
   const fetchRows = extra => Sheets.Spreadsheets.Values.batchGet(sheetId, {
     ranges: ranges.concat(extra), majorDimension: 'ROWS', valueRenderOption: 'FORMATTED_VALUE'
   });
+  const progressRanges = ["'進捗記録'!A4:H", "'段階設定'!A4:F"];
   let result;
   try {
-    result = fetchRows(["'進捗記録'!A4:H", "'段階設定'!A4:F"]);
+    result = fetchRows([...progressRanges, "'カード設定'!A4:B"]);
   } catch (_) {
-    // The optional tab may not exist in a legacy workbook.
-    result = fetchRows(["'進捗記録'!A4:G"]);
+    // Older workbooks can lack one or both optional tabs.
+    try {
+      result = fetchRows(progressRanges);
+    } catch (_) {
+      result = fetchRows(["'進捗記録'!A4:G"]);
+    }
   }
-  if (![expected.length + 2, expected.length + 3].includes(result.valueRanges?.length)) throw new Error('Unexpected response');
+  if (![2, 3, 4].includes(result.valueRanges?.length - expected.length)) throw new Error('Unexpected response');
   const meta = result.valueRanges[expected.length].values;
   const reflectedAt = taskTime_(String(meta?.[0]?.[0] || '').split(' 時点')[0]);
   const count = /^稼働中\s*(\d+)件/.exec(meta?.[1]?.[0] || '');
@@ -199,6 +223,7 @@ function readDashboard_({sheetId, ranges}) {
   if (tasks.length !== Number(count[1])) throw new Error('Incomplete list');
   const progressComplete = attachProgress_(tasks, result.valueRanges[expected.length + 1].values,
     result.valueRanges[expected.length + 2]?.values);
+  attachCardOrder_(tasks, result.valueRanges[expected.length + 3]?.values);
   tasks.sort((a, b) => Number(b.review) - Number(a.review) ||
     (Date.parse(a.nextAt) || Infinity) - (Date.parse(b.nextAt) || Infinity));
   return {tasks, reflectedAt, fetchedAt: new Date().toISOString(), progressComplete};

@@ -302,6 +302,11 @@ function card(row) {
   item.append(details);
   return item;
 }
+// Stable sort after filtering so ties retain each view's original order.
+function orderedCards(rows) {
+  const rank = row => Number.isSafeInteger(row.order) && row.order >= 0 ? row.order : Infinity;
+  return [...rows].sort((a, b) => rank(a) === rank(b) ? 0 : rank(a) - rank(b));
+}
 function showDashboard(data) {
   if (!Array.isArray(data?.tasks) || !Number.isFinite(Date.parse(data.fetchedAt)) ||
       !Number.isFinite(Date.parse(data.reflectedAt))) throw new Error('Expected task list');
@@ -319,7 +324,7 @@ function showDashboard(data) {
     filter = key;
     for (const button of filters.children) button.setAttribute('aria-pressed', String(button.dataset.key === key));
     const list = element('ul');
-    for (const row of rows) list.append(card(row));
+    for (const row of orderedCards(rows)) list.append(card(row));
     const empty = element('p', key === 'progress' ? '進捗記録に表示できる項目がありません。' : '該当するタスクはありません。');
     empty.className = 'empty';
     document.getElementById('tasks').replaceChildren(rows.length ? list : empty);

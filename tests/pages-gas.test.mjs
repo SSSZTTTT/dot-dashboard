@@ -13,6 +13,7 @@ test('Pages GAS authorizes one-time Google codes and expires, renews, and revoke
   let now = Date.now();
   let locked = false;
   let count = 3;
+  let cardSettings = [];
   const idleTime = 30 * 24 * 60 * 60 * 1000;
   const origin = 'https://sssztttt.github.io';
   const settings = {
@@ -66,7 +67,10 @@ test('Pages GAS authorizes one-time Google codes and expires, renews, and revoke
     Sheets: {Spreadsheets: {Values: {batchGet(id, options) {
       reads++;
       assert.equal(id, 'synthetic-id');
-      assert.deepEqual([...options.ranges], ["'タスク一覧'!A6:A", "'タスク一覧'!C6:F", "'タスク一覧'!K6:K", "'タスク一覧'!M6:M", "'タスク一覧'!A2:A3", "'進捗記録'!A4:H", "'段階設定'!A4:F"]);
+      const ranges = ["'タスク一覧'!A6:A", "'タスク一覧'!C6:F", "'タスク一覧'!K6:K", "'タスク一覧'!M6:M", "'タスク一覧'!A2:A3", "'進捗記録'!A4:H", "'段階設定'!A4:F"];
+      if (!cardSettings && options.ranges.length === 8) throw new Error('No card settings tab');
+      if (cardSettings) ranges.push("'カード設定'!A4:B");
+      assert.deepEqual([...options.ranges], ranges);
       return {valueRanges: [
         {values: [['状態'], ['停止'], ['有効'], [], ['有効'], ['有効']]},
         {values: [['タスク名', '実行時刻・頻度', '次回実行予定（JST）', '最終起動記録（JST）'],
@@ -80,7 +84,7 @@ test('Pages GAS authorizes one-time Google codes and expires, renews, and revoke
           ['架空 <script>', '配送', '国際輸送', '2026-12-11 14:30', '', '', '表示'],
           ['架空の予定', '作業', '進行中', '2026-12-11 09:30', '3', '5', '表示'],
           ['架空の予定', '作業', '更新なし', '2026-12-11 10:30']]},
-        {values: []}
+        {values: []}, ...(cardSettings ? [{values: cardSettings}] : [])
       ]};
     }}}}
   });
@@ -176,11 +180,37 @@ test('Pages GAS authorizes one-time Google codes and expires, renews, and revoke
   assert.equal(sessions().length, 5);
   assert.equal(result(post({...resume, token: oldestToken})).code, 'AUTH_REQUIRED');
   assert.ok(result(post({...resume, token: latestToken})).ok);
+  cardSettings = [['タスク名','表示順'], ['架空のイベント','12345.75'], ['非表示の設定','1']];
+  const ranked = result(post({...resume, token: latestToken})).data;
+  assert.deepEqual(ranked.tasks.map(t => t.order), [undefined, undefined, 0]);
+  assert.ok(!JSON.stringify(ranked).includes('12345.75'));
+  assert.ok(!JSON.stringify(ranked).includes('非表示の設定'));
+  cardSettings = null;
+  const legacy = result(post({...resume, token: latestToken})).data;
+  assert.deepEqual(legacy.tasks, tasks);
+  assert.ok(legacy.progressComplete);
   count = 4;
   assert.deepEqual(result(post({...resume, token: latestToken})), {ok: false, code: 'READ_FAILED'});
   assert.ok(result(post({action: 'logout', token: latestToken})).ok);
   assert.equal(result(post({...resume, token: latestToken})).code, 'AUTH_REQUIRED');
   assert.equal(sessions().length, 4);
+});
+
+test('Card ranks ignore ambiguous and invalid rows and preserve ties', () => {
+  const ctx = vm.createContext({});
+  vm.runInContext(readFileSync(new URL('../gas-pages/Read.gs', import.meta.url), 'utf8'), ctx);
+  const header = ['タスク名', '表示順'];
+  const run = rows => {
+    const tasks = ['A','B','C','D','E','E'].map(title => ({title}));
+    ctx.attachCardOrder_(tasks, rows);
+    return tasks.map(t => t.order ?? null);
+  };
+  const empty = Array(6).fill(null);
+  for (const rows of [undefined, [], [header], [['タスク名','順番'],['A',5]]]) assert.deepEqual(run(rows),empty);
+  for (const value of ['', ' ', undefined, '10番', 'Infinity', '0xF', '#N/A', false]) {
+    assert.deepEqual(run([header,['A',value],['B',10],['B',20],['E',1]]),empty);
+  }
+  assert.deepEqual(run([header,['C',' 2 '],['A',10],['D','-1.5'],['B',2],['E',0]]),[2,1,1,0,null,null]);
 });
 
 test('Only explicit Dot choices enable progress, and later decisions supersede them', () => {

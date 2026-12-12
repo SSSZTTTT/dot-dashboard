@@ -191,6 +191,27 @@ with sync_playwright() as playwright:
                                     return [...bar.querySelectorAll('.stop i')].every(dot =>
                                       Math.abs(center(dot) - center(bar.querySelector('.rail'))) < 1);
                                 }""")
+                        # Ranks apply within each view. Ties keep that view's existing sort.
+                        page.evaluate("""data => {
+                            const [a,b,c,d,e] = data.tasks;
+                            b.order = 1;
+                            c.order = 'invalid';
+                            d.order = 0;
+                            e.order = 1;
+                            e.progress.at = '2026-12-11T07:30:00+09:00';
+                            e.nextAt = '2026-12-12T08:00:00+09:00';
+                            d.nextAt = '2026-12-16T18:00:00+09:00';
+                            showDashboard(data);
+                        }""", fixture)
+                        for key, indices in [('all',[3,1,4,0,2]), ('review',[0]), ('progress',[4,1,0]),
+                                             ('upcoming',[3,4,1]), ('waiting',[0]), ('all',[3,1,4,0,2])]:
+                            page.locator(f'#filters [data-key="{key}"]').tap()
+                            assert page.locator('h3').all_text_contents() == [fixture['tasks'][i]['title'] for i in indices]
+                            assert page.evaluate('document.documentElement.scrollWidth === innerWidth')
+                        assert page.locator('.state').nth(3).inner_text() == '実行 · 一部未確認'
+                        assert page.locator('summary').nth(3).locator('.milestones .current').inner_text() == '配達'
+                        page.evaluate('data => showDashboard(data)', fixture)
+                        assert page.locator('h3').all_text_contents() == [t['title'] for t in fixture['tasks']]
                         second.get_by_role('button', name='ログアウト').tap()
                         second.get_by_text('Google アカウントで本人確認してください。').wait_for()
                         assert 'logout' in calls
