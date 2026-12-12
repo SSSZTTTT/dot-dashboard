@@ -26,9 +26,87 @@ fixture = {
                'progress': {'visible': True, 'kind': '配送', 'stage': '更新なし',
                             'at': '2026-12-11T07:00:00+09:00', 'confirmed': []}}]
 }
+
+def check_card_grid(page):
+    page.evaluate("""data => {
+        const shipment = data.tasks[0];
+        shipment.progress.steps = ['受付','発送済み','輸送','到着','手続き','国内配送','配達完了'];
+        const normal = data.tasks[2];
+        const tasks = Array.from({length: 14}, (_, i) => ({
+            ...normal, title: '架空のタスク ' + (i + 1), nextAt: data.tasks[1].nextAt
+        }));
+        tasks[0] = shipment;
+        tasks[0].title = 'サンプル便の配送確認';
+        tasks[6] = data.tasks[1];
+        tasks[9].title = '複数行に折り返すタスク名の表示確認用サンプル';
+        showDashboard({...data, tasks});
+    }""", fixture)
+    rows = page.locator('#tasks > ul > li > details')
+    names = rows.locator('h3').all_text_contents()
+
+    def boxes():
+        assert page.evaluate('document.documentElement.scrollWidth === innerWidth')
+        assert rows.locator('h3').all_text_contents() == names
+        return rows.evaluate_all("""cards => cards.map(card => {
+            const {x,y,bottom,height} = card.getBoundingClientRect();
+            if (card.scrollHeight > card.clientHeight + 1 || card.scrollWidth > card.clientWidth + 1)
+                throw Error('Clipped card');
+            return {x,y,bottom,height};
+        })""")
+
+    for width, columns in [(1280, 3), (900, 2), (703, 2), (702, 1), (390, 1)]:
+        page.set_viewport_size({'width': width, 'height': 960})
+        rects = boxes()
+        assert len({r['x'] for r in rects}) == columns
+        if columns == 1:
+            assert rects[1]['height'] < 92
+            assert rects[1]['y'] == rects[0]['bottom'] + (8 if width <= 650 else 10)
+            continue
+        assert rects[0]['height'] == 2 * rects[1]['height'] + 10
+        assert rects[columns]['x'] == rects[1]['x']
+        assert rects[columns]['y'] == rects[1]['bottom'] + 10
+        assert rects[columns]['bottom'] == rects[0]['bottom']
+        assert rects[2 * columns - 1]['x'] == rects[0]['x']
+        assert rects[2 * columns - 1]['y'] == rects[0]['bottom'] + 10
+        for index, span in [(0, 4), (1, 2), (6, 4)]:
+            summary = rows.nth(index).locator('summary')
+            summary.click()
+            opened = boxes()
+            assert opened[index]['height'] >= span * rects[1]['height'] + (span - 1) * 10
+            summary.click()
+            assert boxes() == rects
+    # A finished card returns to a single slot as soon as the local timer removes its meter.
+    page.set_viewport_size({'width': 1280, 'height': 960})
+    page.evaluate("""data => {
+        const [done,,normal] = data.tasks;
+        done.progress.completedAt = new Date(Date.now() - 71 * 60 * 60 * 1000).toISOString();
+        done.progress.stage = '配達完了';
+        done.progress.confirmed.push({stage:'配達完了', at:done.progress.completedAt});
+        showDashboard({...data, tasks:[done,normal,normal,normal], completed:[done]});
+    }""", fixture)
+    page.locator('.completed > summary').click()
+    for expired in (False, True):
+        if expired:
+            page.evaluate("""() => {
+                for (const s of document.querySelectorAll('summary[data-until]')) s.dataset.until = Date.now();
+                expireBars();
+            }""")
+        for cards in ['#tasks > ul', '.completed > ul']:
+            height = page.locator(cards + ' > li > details').first.bounding_box()['height']
+            assert height == (92 if expired else 194)
+        assert rows.nth(3).bounding_box()['x'] == rows.nth(0 if expired else 1).bounding_box()['x']
+    print('PASS Desktop card packing, expansion, expiry, resize and mobile layout')
+
+
 with sync_playwright() as playwright:
     binary = r'C:\Program Files\Google\Chrome\Application\chrome.exe' if os.name == 'nt' else '/usr/bin/chromium'
     browser = playwright.chromium.launch(executable_path=binary)
+    desktop = browser.new_page()
+    desktop.route(origin + '/', lambda route: route.fulfill(content_type='text/html', path=pages / 'index.html'))
+    desktop.route(origin + '/config.js', lambda route: route.fulfill(content_type='application/javascript', body=''))
+    desktop.goto(origin + '/')
+    check_card_grid(desktop)
+    desktop.close()
     for width in (320, 390, 430):
         for account in ('unconfigured', 'signed-out', 'different', 'owner'):
             test_endpoint = '' if account == 'unconfigured' else endpoint

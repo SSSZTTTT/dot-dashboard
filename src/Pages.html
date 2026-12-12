@@ -60,9 +60,18 @@ h3{font-size:14px;line-height:1.5;font-weight:600;overflow-wrap:anywhere}
 .next svg,.stage svg{width:15px;height:15px}
 .next .chev{margin-left:auto;color:#8d98a9}
 details[open]>summary .chev{transform:rotate(180deg)}
-.completed{margin-top:16px;background:transparent}
-.completed>summary{display:flex;align-items:center;justify-content:space-between;color:var(--sub);font-size:13px;font-weight:600}
-.completed>ul{padding:0 8px 8px}
+.completed{margin-top:16px;background:transparent;padding:0 8px}
+.completed>summary{display:flex;align-items:center;justify-content:space-between;color:var(--sub);font-size:13px;font-weight:600;margin:0 -8px}
+.completed>ul{padding-bottom:8px}
+/* Two 325px columns and their 10px gutter. Leave single-column cards at natural height. */
+#tasks,.completed{container-type:inline-size}
+@container (min-width:660px){
+  #tasks ul{grid-auto-rows:minmax(92px,auto);align-items:stretch}
+  #tasks ul>li{display:grid;grid-template-columns:minmax(0,1fr)}
+  #tasks ul>li:has(.meter),#tasks ul>li:has(>details[open]){grid-row:span 2}
+  #tasks ul>li:has(>details[open] .meter){grid-row:span 4}
+  #tasks li>details:not([open])>summary{min-height:100%;align-content:center}
+}
 .state[data-tone=done]{margin-left:auto;background:#102d39;color:#8de3fa}
 .statusline .chev{width:15px;margin-top:1px;color:var(--sub)}
 .stage,.check{display:flex;align-items:center;gap:4px 6px;flex-wrap:wrap;font-size:12px;line-height:18px;margin-top:9px;color:var(--sub)}
