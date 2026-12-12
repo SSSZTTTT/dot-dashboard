@@ -66,7 +66,7 @@ test('Pages GAS authorizes one-time Google codes and expires, renews, and revoke
     Sheets: {Spreadsheets: {Values: {batchGet(id, options) {
       reads++;
       assert.equal(id, 'synthetic-id');
-      assert.deepEqual([...options.ranges], ["'タスク一覧'!A6:A", "'タスク一覧'!C6:F", "'タスク一覧'!K6:K", "'タスク一覧'!M6:M", "'タスク一覧'!A2:A3", "'進捗記録'!A4:G"]);
+      assert.deepEqual([...options.ranges], ["'タスク一覧'!A6:A", "'タスク一覧'!C6:F", "'タスク一覧'!K6:K", "'タスク一覧'!M6:M", "'タスク一覧'!A2:A3", "'進捗記録'!A4:H", "'段階設定'!A4:F"]);
       return {valueRanges: [
         {values: [['状態'], ['停止'], ['有効'], [], ['有効'], ['有効']]},
         {values: [['タスク名', '実行時刻・頻度', '次回実行予定（JST）', '最終起動記録（JST）'],
@@ -79,7 +79,8 @@ test('Pages GAS authorizes one-time Google codes and expires, renews, and revoke
           ['架空 <script>', '配送', '国内配送', '2026-12-11 16:30'],
           ['架空 <script>', '配送', '国際輸送', '2026-12-11 14:30', '', '', '表示'],
           ['架空の予定', '作業', '進行中', '2026-12-11 09:30', '3', '5', '表示'],
-          ['架空の予定', '作業', '更新なし', '2026-12-11 10:30']]}
+          ['架空の予定', '作業', '更新なし', '2026-12-11 10:30']]},
+        {values: []}
       ]};
     }}}}
   });
@@ -218,4 +219,60 @@ test('Delivery checks retain the last confirmed stage and its original timestamp
       assert.equal(task.progress.confirmed[0].at, '2026-12-11T10:01:00+09:00');
     }
   }
+});
+
+test('Task-specific keys, legacy mappings, late opt-in, ordering and fallback are independent', () => {
+  const ctx = vm.createContext({});
+  vm.runInContext(readFileSync(new URL('../gas-pages/Read.gs', import.meta.url), 'utf8'), ctx);
+  const header = ['タスク名','区分','進捗','記録日時（JST）','完了数（任意）','総数（任意）','バー表示','段階キー'];
+  const definition = ['タスク名','区分','順番','段階キー','表示名','対応する進捗'];
+  const conf = [
+    ['便A','配送',30,'linehaul','移動中','国際輸送,輸送中'],
+    ['便A','配送',10,'start','受付窓口','受付'],
+    ['便A','配送',20,'sent','出発','発送済み'],
+    ['便A','配送',40,'arrived','到着','日本到着'],
+    ['作業B','作業',20,'start','校正',''],
+    ['作業B','作業',10,'draft','下書き',''],
+    ['作業B','作業',30,'released','公開','']
+  ];
+  const rows = [header,
+    ['便A','配送','更新なし','2026-01-02 10:00','','','表示'],
+    ['便A','配送','受付','2026-01-01 09:00'],
+    ['便A','配送','発送済み','2026-01-01 10:00'],
+    ['便A','配送','国際輸送','2026-01-01 11:00'],
+    ['作業B','作業','','2026-01-02 09:00','','','表示','start'],
+    ['作業B','作業','取得失敗','2026-01-02 10:00'],
+    ['通知C','作業','完了','2026-01-01 10:00']
+  ];
+  function run(settings, events = rows) {
+    const tasks = ['便A','作業B','通知C'].map(title => ({title}));
+    const valid = ctx.attachProgress_(tasks, events, [definition, ...settings]);
+    return [...tasks.map(t => JSON.parse(JSON.stringify(t)).progress), valid];
+  }
+  const [a,b,c,ok] = run(conf);
+  assert.ok(ok);
+  assert.deepEqual(a.steps, ['受付窓口','出発','移動中','到着']);
+  assert.deepEqual(a.confirmed.map(e => e.stage), ['受付窓口','出発','移動中']);
+  assert.equal(a.stage, '更新なし');
+  assert.equal(b.stage, '取得失敗');
+  assert.equal(b.confirmed[0].stage, '校正');
+  assert.equal(c, undefined);
+  assert.ok(!JSON.stringify(a).includes('linehaul'));
+  const renamed = structuredClone(conf);
+  renamed[4][2] = 5;
+  renamed[4][4] = '検査';
+  assert.deepEqual(run(renamed)[1].steps, ['検査','下書き','公開']);
+  assert.equal(run(renamed)[1].confirmed[0].stage, '検査');
+  for (const [column, value] of [[2,10],[3,'sent'],[4,'更新なし'],[5,'取得失敗'],[5,'受付'],[5,'']]) {
+    const invalid = structuredClone(conf);
+    invalid[0][column] = value;
+    const [fallback,other] = run(invalid);
+    assert.equal(fallback.steps, undefined);
+    assert.equal(fallback.confirmed.at(-1).stage,'国際輸送');
+    assert.equal(other.confirmed[0].stage,'校正');
+  }
+  assert.equal(run([], rows.slice(0,5))[0].confirmed.length,3);
+  const conflict = ['作業B','作業','取得失敗','2026-01-02 11:00','','','','released'];
+  assert.equal(run(conf,[...rows,conflict])[3],false);
+  assert.equal(run(conf,[...rows,conflict])[1].confirmed.length,1);
 });

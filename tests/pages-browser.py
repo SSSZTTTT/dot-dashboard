@@ -164,6 +164,33 @@ with sync_playwright() as playwright:
                               return bar.querySelector('.fill').style.width;
                             }""", [kind, stage])
                             assert result == expected, result
+                        for kind, labels in [('配送', ['窓口','発送','遠距離輸送','拠点到着','検査','最終配達','受領完了']),
+                                             ('作業', ['原稿','校正','承認','入稿'])]:
+                            for count in (0, 3):
+                                page.evaluate("""([row,kind,labels,count]) => {
+                                    const p = row.progress;
+                                    p.steps = labels;
+                                    p.kind = kind;
+                                    p.stage = '取得失敗';
+                                    p.confirmed = labels.slice(0,count).map(stage => ({stage, at:p.at}));
+                                    document.querySelector('#tasks ul').replaceChildren(card(row));
+                                }""", [fixture['tasks'][0], kind, labels, count])
+                                assert shipment.locator('.stop span').all_text_contents() == labels
+                                assert shipment.locator('.check strong').inner_text() == '取得失敗'
+                                if count:
+                                    assert shipment.locator('.current').inner_text() == labels[2]
+                                    assert shipment.locator('.recorded').count() == 2
+                                    assert shipment.locator('.stop').nth(3).get_attribute('class') == 'stop'
+                                else:
+                                    assert shipment.locator('.fill,.current,.recorded').count() == 0
+                                assert page.evaluate('document.documentElement.scrollWidth === innerWidth')
+                                assert shipment.locator('.stop span').evaluate_all(
+                                    'nodes => nodes.every(n=>n.scrollWidth <= n.clientWidth + 1)')
+                                assert shipment.locator('.milestones').evaluate("""bar => {
+                                    const center = el => el.getBoundingClientRect().top + el.offsetHeight / 2;
+                                    return [...bar.querySelectorAll('.stop i')].every(dot =>
+                                      Math.abs(center(dot) - center(bar.querySelector('.rail'))) < 1);
+                                }""")
                         second.get_by_role('button', name='ログアウト').tap()
                         second.get_by_text('Google アカウントで本人確認してください。').wait_for()
                         assert 'logout' in calls

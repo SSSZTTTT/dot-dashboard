@@ -144,12 +144,17 @@ function deliverySteps(confirmed) {
 }
 
 // The line shows position in the process. Only recorded milestones get a solid dot.
-function milestoneBar(delivery, confirmed) {
-  const steps = delivery ? deliverySteps(confirmed) : workSteps.map(label => [label]);
+function milestoneBar(delivery, confirmed, configured) {
+  const custom = Array.isArray(configured) && configured.length >= 2 && configured.length <= 10 &&
+    configured.every(label => typeof label === 'string' && label.trim() && [...label].length <= 12) &&
+    new Set(configured).size === configured.length && confirmed.every(e => configured.includes(e.stage));
+  const steps = custom ? configured.map(label => [label]) :
+    delivery ? deliverySteps(confirmed) : workSteps.map(label => [label]);
   const current = confirmed[confirmed.length - 1]?.stage;
   const index = steps.findIndex(step => step.includes(current));
   const bar = element('div');
   bar.className = 'meter milestones';
+  if (steps.length >= 7) bar.classList.add('dense');
   bar.setAttribute('role', 'img');
   bar.setAttribute('aria-label', (delivery ? '配送' : '作業') + 'の進捗　' +
     (index < 0 ? '段階は未確認' : current) + '。' + steps.map(step => step[0]).join('、'));
@@ -167,7 +172,7 @@ function milestoneBar(delivery, confirmed) {
     const stop = element('span');
     stop.className = 'stop';
     if (i === index) stop.classList.add('current');
-    else if (i < index && confirmed.some(event => step.includes(event.stage))) stop.classList.add('recorded');
+    else if (confirmed.some(event => step.includes(event.stage))) stop.classList.add('recorded');
     stop.append(element('i'), element('span', step[0]));
     bar.append(stop);
   });
@@ -222,9 +227,8 @@ function progressView(record, summary, info) {
     bar.setAttribute('aria-label', '完了数');
     meter.append(bar);
     summary.append(meter);
-  } else {
-    summary.append(milestoneBar(delivery, confirmed));
   }
+  if (!counted || record.steps) summary.append(milestoneBar(delivery, confirmed, record.steps));
   const check = element('div');
   check.className = 'check';
   const outcome = latest && latest.stage === stage ? '段階を確認' : stage || '未確認';
@@ -232,7 +236,7 @@ function progressView(record, summary, info) {
   if (stage === '取得失敗' || stage === '要確認') result.className = 'warning';
   check.append(element('span', '直近の確認'), result, timestamp(at));
   summary.append(check);
-  if (counted) {
+  if (counted && !record.steps) {
     const path = element('ol');
     path.className = 'path';
     workSteps.forEach(label => {

@@ -72,10 +72,14 @@ details[open] .chev{transform:rotate(180deg)}
 .stage strong{font-weight:600}
 .stage time,.check time{margin-left:auto;color:var(--sub);font-size:11px;white-space:nowrap}
 .meter{gap:4px;margin-top:7px}
-.milestones{display:grid;grid-template-columns:repeat(var(--stops),minmax(0,1fr));gap:0;position:relative;margin:12px -6px 0}
+.milestones{display:grid;align-items:start;grid-template-columns:repeat(var(--stops),minmax(0,1fr));gap:0;position:relative;margin:12px -6px 0}
 .rail{position:absolute;inset:5px calc(50% / var(--stops)) auto;height:5px;background:#414c5d;border-radius:6px}
 .fill{display:block;height:100%;border-radius:inherit;background:linear-gradient(90deg,#2169ed,#5bb5ff)}
-.stop{position:relative;display:grid;justify-items:center;gap:5px;font-size:11px;color:#b0bac9;line-height:16px;white-space:nowrap}
+.stop{position:relative;display:grid;align-content:start;justify-items:center;gap:5px;font-size:11px;color:#b0bac9;line-height:16px;min-width:0}
+.stop span{max-width:100%;padding:0 2px;text-align:center;overflow-wrap:anywhere;line-break:anywhere;text-wrap:balance}
+.dense .stop{font-size:10px;line-height:14px}
+.stage strong,.log li span{overflow-wrap:anywhere;min-width:0}
+.log time{white-space:nowrap}
 .stop i{display:block;width:11px;height:11px;margin:2px 0;border:2px solid #68768a;background:var(--card);border-radius:50%}
 .stop.recorded i{background:#3f95ff;border-color:#3f95ff}
 .stop.current{color:#84c4ff;font-weight:700}
@@ -274,12 +278,17 @@ function deliverySteps(confirmed) {
 }
 
 // The line shows position in the process. Only recorded milestones get a solid dot.
-function milestoneBar(delivery, confirmed) {
-  const steps = delivery ? deliverySteps(confirmed) : workSteps.map(label => [label]);
+function milestoneBar(delivery, confirmed, configured) {
+  const custom = Array.isArray(configured) && configured.length >= 2 && configured.length <= 10 &&
+    configured.every(label => typeof label === 'string' && label.trim() && [...label].length <= 12) &&
+    new Set(configured).size === configured.length && confirmed.every(e => configured.includes(e.stage));
+  const steps = custom ? configured.map(label => [label]) :
+    delivery ? deliverySteps(confirmed) : workSteps.map(label => [label]);
   const current = confirmed[confirmed.length - 1]?.stage;
   const index = steps.findIndex(step => step.includes(current));
   const bar = element('div');
   bar.className = 'meter milestones';
+  if (steps.length >= 7) bar.classList.add('dense');
   bar.setAttribute('role', 'img');
   bar.setAttribute('aria-label', (delivery ? '配送' : '作業') + 'の進捗　' +
     (index < 0 ? '段階は未確認' : current) + '。' + steps.map(step => step[0]).join('、'));
@@ -297,7 +306,7 @@ function milestoneBar(delivery, confirmed) {
     const stop = element('span');
     stop.className = 'stop';
     if (i === index) stop.classList.add('current');
-    else if (i < index && confirmed.some(event => step.includes(event.stage))) stop.classList.add('recorded');
+    else if (confirmed.some(event => step.includes(event.stage))) stop.classList.add('recorded');
     stop.append(element('i'), element('span', step[0]));
     bar.append(stop);
   });
@@ -352,9 +361,8 @@ function progressView(record, summary, info) {
     bar.setAttribute('aria-label', '完了数');
     meter.append(bar);
     summary.append(meter);
-  } else {
-    summary.append(milestoneBar(delivery, confirmed));
   }
+  if (!counted || record.steps) summary.append(milestoneBar(delivery, confirmed, record.steps));
   const check = element('div');
   check.className = 'check';
   const outcome = latest && latest.stage === stage ? '段階を確認' : stage || '未確認';
@@ -362,7 +370,7 @@ function progressView(record, summary, info) {
   if (stage === '取得失敗' || stage === '要確認') result.className = 'warning';
   check.append(element('span', '直近の確認'), result, timestamp(at));
   summary.append(check);
-  if (counted) {
+  if (counted && !record.steps) {
     const path = element('ol');
     path.className = 'path';
     workSteps.forEach(label => {
