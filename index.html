@@ -31,22 +31,32 @@ dd{margin:0;overflow-wrap:anywhere}
 .empty{color:var(--muted);margin:0}
 [hidden]{display:none!important}
 @media(max-width:790px){.grid{grid-template-columns:1fr;gap:22px}}
+
+#clear,nav button{background:transparent;color:var(--muted)}
+nav{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 16px}
+nav button{font-size:14px;padding:8px 12px;margin-top:8px}
+nav button[aria-pressed="true"]{color:var(--cyan);border-color:var(--cyan);background:#203a3f}
+#tasks ul{grid-template-columns:repeat(auto-fit,minmax(min(100%,310px),1fr));gap:14px}
+#tasks li{border-top:3px solid var(--cyan)}
+#tasks li[data-tone="warn"]{border-color:var(--amber)}
+#tasks li[data-tone="bad"]{border-color:var(--red)}
+#tasks dd{white-space:pre-wrap}
 </style>
 <script src="./config.js"></script>
 </head>
 <body>
 <main>
   <header>
-    <span id="mode">ダミー版</span>
+    <span id="mode">本人専用・閲覧のみ</span>
     <h1>Dot ダッシュボード</h1>
     <p id="message" role="status">本人確認を待っています。</p>
     <button id="login" type="button" hidden>Google でログイン</button>
+    <button id="refresh" type="button" hidden>最新の情報に更新</button>
     <button id="clear" type="button" hidden>ログアウト</button>
   </header>
-  <div id="dashboard" class="grid" hidden>
-    <section><h2>要対応・期限</h2><div id="actions"></div></section>
-    <section><h2>見守り中</h2><div id="watches"></div></section>
-    <section><h2>スケジュール稼働状況</h2><div id="schedules"></div></section>
+  <div id="dashboard" hidden>
+    <nav aria-label="絞り込み" id="filters"></nav>
+    <div id="tasks"></div>
   </div>
   <noscript>表示には JavaScript が必要です。</noscript>
 </main>
@@ -105,35 +115,15 @@ function renderList(id, rows, empty, describe) {
   }
   target.replaceChildren(list);
 }
-function render(data, demo) {
-  renderList('actions', data.actions, '要対応の項目はありません。', (row, details) => {
-    field(details, '期限', row.dueAt, true);
-    field(details, '対応', row.reason);
-  });
-  renderList('watches', data.watches, '見守り中の項目はありません。', (row, details) => {
-    field(details, '最終確認', row.checkedAt, true);
-    field(details, '次回', row.nextAt, true);
-    field(details, '理由', row.reason);
-  });
-  renderList('schedules', data.schedules, '表示対象のスケジュールはありません。', (row, details, item) => {
-    const [label, tone] = states[row.state];
-    const status = element('span', label);
-    status.className = 'state';
-    status.dataset.tone = tone;
-    item.append(status);
-    field(details, '最終実行', row.lastRunAt, true);
-    field(details, '次回予定', row.nextAt, true);
-  });
-  message.textContent = demo ? 'すべて架空の項目です。時刻は日本時間（JST）です。'
-    : 'この画面を開いた時点の情報です。時刻は日本時間（JST）です。';
-  dashboard.hidden = false;
-}
 function unavailable(code) {
   dashboard.hidden = true;
   message.textContent = messages[code] || messages.READ_FAILED;
 }
 const login = document.getElementById('login');
 const clear = document.getElementById('clear');
+const refresh = document.getElementById('refresh');
+const filters = document.getElementById('filters');
+let filter = 'all';
 const endpoint = globalThis.DOT_PAGES_CONFIG?.endpoint;
 const storageKey = 'dot-dashboard.session.v1';
 let session;
@@ -240,11 +230,51 @@ function loadGoogle() {
 function resetView() {
   dashboard.hidden = true;
   clear.hidden = true;
-  for (const id of ['actions', 'watches', 'schedules']) document.getElementById(id).replaceChildren();
+  refresh.hidden = true;
+  filters.replaceChildren();
+  document.getElementById('tasks').replaceChildren();
 }
 
 function showDashboard(data) {
-  render(data, true);
+  if (!Array.isArray(data?.tasks) || !Number.isFinite(Date.parse(data.fetchedAt)) ||
+      !Number.isFinite(Date.parse(data.reflectedAt))) {
+    throw new Error('Expected task list');
+  }
+  const groups = [
+    ['all', 'すべて', data.tasks],
+    ['review', '要確認', data.tasks.filter(row => row.review)],
+    ['upcoming', '次回予定あり', data.tasks.filter(row => row.nextAt)
+      .sort((a, b) => Date.parse(a.nextAt) - Date.parse(b.nextAt))],
+    ['waiting', '待機中', data.tasks.filter(row => row.waiting)]
+  ];
+  filters.replaceChildren();
+  function select(key, rows) {
+    filter = key;
+    for (const button of filters.children) button.setAttribute('aria-pressed', String(button.dataset.key === key));
+    renderList('tasks', rows, '該当するタスクはありません。', (row, details, item) => {
+      const status = element('span', row.label);
+      status.className = 'state';
+      status.dataset.tone = item.dataset.tone = row.review ? (row.state === 'failed' ? 'bad' : 'warn') : 'good';
+      item.append(status);
+      field(details, '次回予定', row.waiting ? '待機中（メール受信時）' : row.nextAt, !row.waiting);
+      field(details, '実行頻度', row.frequency);
+      field(details, '最終起動', row.lastRunAt, true);
+      field(details, '結果確認', row.checkedAt, true);
+    });
+  }
+  for (const [key, label, rows] of groups) {
+    const button = element('button', label + ' ' + rows.length);
+    button.dataset.key = key;
+    button.addEventListener('click', () => select(key, rows));
+    filters.append(button);
+  }
+  select(filter, groups.find(group => group[0] === filter)[2]);
+  message.style.whiteSpace = 'pre-line';
+  message.textContent = 'シート最終反映　' + dateFormatter.format(new Date(data.reflectedAt)) +
+    '\n画面取得　　　　' + dateFormatter.format(new Date(data.fetchedAt)) +
+    '\n毎日 03:00 に差分更新（日本時間）。予定と結果は最終反映時点の記録です。';
+  dashboard.hidden = false;
+  refresh.hidden = false;
   clear.hidden = false;
   login.hidden = true;
 }
@@ -316,8 +346,8 @@ async function prepare() {
           if (!result?.ok) {
             unavailable(result?.code);
           } else {
-            showDashboard(result.data);
             rememberSession(result.token);
+            showDashboard(result.data);
           }
         } catch (_) {
           if (current !== generation) return;
@@ -383,6 +413,10 @@ function initPages() {
     }
   });
   clear.addEventListener('click', logout);
+  refresh.addEventListener('click', () => {
+    resetView();
+    void restoreSession();
+  });
   window.addEventListener('storage', event => {
     if ((event.key === storageKey || event.key === null) && session && storedSession() !== session) {
       session = undefined;
