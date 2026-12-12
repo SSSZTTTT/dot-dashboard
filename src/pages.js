@@ -127,6 +127,7 @@ function loadGoogle() {
   });
 }
 function resetView() {
+  clearTimeout(expiryTimer);
   dashboard.hidden = true;
   clear.hidden = true;
   refresh.hidden = true;
@@ -248,7 +249,7 @@ function progressView(record, summary, info) {
   }
   const log = element('ol');
   log.className = 'log';
-  const entries = latest?.stage === stage ? confirmed : [...confirmed, record];
+  const entries = record.history || (latest?.stage === stage ? confirmed : [...confirmed, record]);
   for (const event of entries) {
     const entry = element('li');
     entry.append(element('span', event.stage), timestamp(event.at));
@@ -256,6 +257,27 @@ function progressView(record, summary, info) {
   }
   info.append(log);
 }
+const completionWindow = 72 * 60 * 60 * 1000;
+let expiryTimer;
+// A local one-shot timer removes only the summary visuals, preserving open details.
+function expireBars() {
+  clearTimeout(expiryTimer);
+  let nearest = Infinity;
+  const now = Date.now();
+  for (const summary of document.querySelectorAll('#tasks summary[data-until]')) {
+    const until = Number(summary.dataset.until);
+    if (until > now) {
+      nearest = Math.min(nearest, until);
+      continue;
+    }
+    summary.querySelectorAll('.stage,.meter,.check').forEach(node => node.remove());
+    delete summary.dataset.until;
+  }
+  if (Number.isFinite(nearest)) expiryTimer = setTimeout(expireBars, nearest - now);
+}
+document.addEventListener('visibilitychange', expireBars);
+window.addEventListener('pageshow', expireBars);
+
 function card(row) {
   const item = element('li');
   const details = element('details');
@@ -263,12 +285,40 @@ function card(row) {
   const line = element('div');
   line.className = 'statusline';
   const tracked = row.progress?.visible === true;
+  const completedAt = tracked ? Date.parse(row.progress.completedAt) : NaN;
+  const finished = Number.isFinite(completedAt);
   const status = element('span', row.cancelled ? '中止' : tracked ? '実行 · ' + row.label : row.label);
   status.className = 'state';
   const reviewRun = row.review && !(tracked && ['ok', 'unchanged'].includes(row.state));
   status.dataset.tone = row.state === 'failed' ? 'bad' : reviewRun ? 'warn' :
     row.state === 'not_run' ? 'idle' : 'good';
   line.append(element('h3', row.title), status);
+  const info = element('div');
+  info.className = 'info';
+  summary.append(line);
+  if (finished) {
+    status.textContent = '完了';
+    status.dataset.tone = 'done';
+    line.append(icon('chev'));
+    summary.dataset.until = completedAt + completionWindow;
+    const stamp = element('p');
+    stamp.append(element('span', '完了確認'), timestamp(row.progress.completedAt));
+    info.append(stamp);
+  } else {
+    summary.append(nextCheck(row, tracked));
+  }
+  if (row.frequency) {
+    const frequency = element('p');
+    frequency.append(element('span', '実行頻度'), element('span', row.frequency));
+    info.append(frequency);
+  }
+  if (tracked) progressView(row.progress, summary, info);
+  if (!finished || row.checkedAt) info.append(runTimeline(row, tracked, finished));
+  details.append(summary, info);
+  item.append(details);
+  return item;
+}
+function nextCheck(row, tracked) {
   const next = element('div');
   next.className = 'next';
   next.append(icon(row.waiting ? 'mail' : 'clock'));
@@ -281,26 +331,20 @@ function card(row) {
     next.append(value);
   }
   next.append(icon('chev'));
-  summary.append(line, next);
-  const info = element('div');
-  info.className = 'info';
-  const frequency = element('p');
-  frequency.append(element('span', '実行頻度'), element('span', row.frequency));
-  info.append(frequency);
-  if (tracked) progressView(row.progress, summary, info);
+  return next;
+}
+function runTimeline(row, tracked, finished) {
   const timeline = element('ol');
   timeline.className = 'run';
   timeline.setAttribute('aria-label', '実行状況');
-  for (const [label, value, fallback] of [['最終起動', row.lastRunAt, '記録なし'], ['実行結果確認', row.checkedAt, '記録なし'],
-    [tracked ? '次回確認' : '次回予定', row.nextAt, row.waiting ? 'メール待機' : '不明']]) {
+  const events = [['最終起動', row.lastRunAt, '記録なし'], ['実行結果確認', row.checkedAt, '記録なし']];
+  if (!finished) events.push([tracked ? '次回確認' : '次回予定', row.nextAt, row.waiting ? 'メール待機' : '不明']);
+  for (const [label, value, fallback] of events) {
     const step = element('li', label);
     step.append(value ? timestamp(value) : element('span', fallback));
     timeline.append(step);
   }
-  info.append(timeline);
-  details.append(summary, info);
-  item.append(details);
-  return item;
+  return timeline;
 }
 // Stable sort after filtering so ties retain each view's original order.
 function orderedCards(rows) {
@@ -327,7 +371,19 @@ function showDashboard(data) {
     for (const row of orderedCards(rows)) list.append(card(row));
     const empty = element('p', key === 'progress' ? '進捗記録に表示できる項目がありません。' : '該当するタスクはありません。');
     empty.className = 'empty';
-    document.getElementById('tasks').replaceChildren(rows.length ? list : empty);
+    const container = document.getElementById('tasks');
+    container.replaceChildren(rows.length ? list : empty);
+    if (key === 'all' && data.completed?.length) {
+      const section = element('details');
+      section.className = 'completed';
+      const toggle = element('summary', '完了 ' + data.completed.length);
+      toggle.append(icon('chev'));
+      const archive = element('ul');
+      for (const row of orderedCards(data.completed)) archive.append(card(row));
+      section.append(toggle, archive);
+      container.append(section);
+    }
+    expireBars();
   }
   for (const [key, label, rows] of groups) {
     const button = element('button', label + ' ');

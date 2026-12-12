@@ -8,13 +8,14 @@ function sheetConfig_(properties) {
 
 function taskTime_(raw) {
   if (!raw || raw === '—' || raw === '-') return '';
-  const match = /^(\d{4})[/-](\d{1,2})[/-](\d{1,2})[ T](\d{1,2}):(\d{2})(?::\d{2})?(?: JST)?$/.exec(raw);
+  const match = /^(\d{4})[/-](\d{1,2})[/-](\d{1,2})[ T](\d{1,2}):(\d{2})(?::(\d{2}))?(?: JST)?$/.exec(raw);
   if (!match) return '';
   const [, y, m, d, h, min] = match.map(Number);
   const date = new Date(Date.UTC(y, m - 1, d, h, min));
   if (date.getUTCFullYear() !== y || date.getUTCMonth() !== m - 1 ||
       date.getUTCDate() !== d || h > 23 || min > 59) return '';
-  return date.toISOString().slice(0, 16) + ':00+09:00';
+  if (Number(match[6]) > 59) return '';
+  return date.toISOString().slice(0, 16) + ':' + (match[6] || '00') + '+09:00';
 }
 
 function taskText_(value) {
@@ -77,8 +78,11 @@ function taskPaths_(rows) {
   return paths;
 }
 
-// Only task names unique in the active list can receive progress.
-function attachProgress_(tasks, rows, definitions) {
+function terminalStage_(kind, stage) {
+  return (kind === '配送' && stage === '配達完了') || (kind === '作業' && stage === '完了');
+}
+
+function attachProgress_(tasks, rows, definitions, completed = []) {
   const header = ['タスク名', '区分', '進捗', '記録日時（JST）', '完了数（任意）', '総数（任意）', 'バー表示'];
   if (!header.every((key, i) => rows?.[0]?.[i] === key)) return false;
   const paths = taskPaths_(definitions);
@@ -87,6 +91,16 @@ function attachProgress_(tasks, rows, definitions) {
   const history = new Map();
   const byName = new Map();
   for (const task of tasks) byName.set(task.title, byName.has(task.title) ? null : task);
+  // Only opted-in names can survive removal from the active list. Never read the archive.
+  const inactive = new Set();
+  for (const row of rows.slice(1)) {
+    const name = String(row[0] ?? '').trim();
+    if (name && !byName.has(name) && name === taskText_(name) && row[6] === '表示') {
+      const task = {title: name};
+      inactive.add(task);
+      byName.set(name, task);
+    }
+  }
   for (const row of rows.slice(1)) {
     if (!row.some(v => String(v ?? '').trim())) continue;
     const [name, kind, stage, stamp, done = '', total = '', decision = '', key = ''] = row.map(v => String(v ?? '').trim());
@@ -96,11 +110,14 @@ function attachProgress_(tasks, rows, definitions) {
     const counted = done !== '' || total !== '';
     const path = paths.get(name);
     const position = path?.kind === kind ? (key ? path.keys.get(key) : path.aliases.get(stage)) : undefined;
-    const confirmed = key ? withKeys && !stage && position !== undefined : BASE_STEPS_.get(kind)?.includes(stage);
+    // C explicitly confirms completion. A key or the last position alone never does.
+    const terminal = terminalStage_(kind, stage);
+    const confirmed = key ? withKeys && position !== undefined &&
+      (!stage || (terminal && path.aliases.get(stage) === position)) : BASE_STEPS_.get(kind)?.includes(stage);
     if (!task || !at || !BASE_STEPS_.has(kind) ||
         !(confirmed || (!key && CHECKS_.includes(stage))) ||
         (counted && (kind !== '作業' || !confirmed || !/^\d{1,7}$/.test(done) ||
-          !/^[1-9]\d{0,6}$/.test(total) || +done > +total))) {
+          !/^[1-9]\d{0,6}$/.test(total) || +done > +total || (terminal && +done !== +total)))) {
       valid = false;
       continue;
     }
@@ -117,24 +134,40 @@ function attachProgress_(tasks, rows, definitions) {
     events.sort((a,b) => a.at.localeCompare(b.at));
     const latest = events[events.length - 1];
     const confirmed = [];
+    let completedAt = '';
+    let start = 0;
     let visible = false;
     const path = paths.get(task.title);
-    for (const event of events) {
+    for (const [index, event] of events.entries()) {
       if (event.kind !== latest.kind || event.stage === '中止') {
         visible = false;
         confirmed.length = 0;
+        completedAt = '';
+        start = index + 1;
         continue;
       }
       if (event.visible !== undefined) visible = event.visible;
       // A first opt-in can be newer than milestones entered retrospectively.
-      if (event.visible === false) confirmed.length = 0;
+      if (event.visible === false) {
+        confirmed.length = 0;
+        completedAt = '';
+        start = index + 1;
+        continue;
+      }
       if (CHECKS_.includes(event.stage)) continue;
       const previous = confirmed[confirmed.length - 1];
-      if (previous && (['完了', '配達完了'].includes(previous.stage) ||
+      const terminal = terminalStage_(event.kind, event.stage);
+      if (previous && ((completedAt && !terminal) ||
           ['未着手', '受付'].includes(event.stage) ||
-          (event.stage === '発送済み' && !['受付', '発送済み'].includes(previous.stage)))) confirmed.length = 0;
+          (event.stage === '発送済み' && !['受付', '発送済み'].includes(previous.stage)))) {
+        confirmed.length = 0;
+        completedAt = '';
+        start = index;
+      }
+      if (terminal && !completedAt) completedAt = event.at;
       confirmed.push(event);
     }
+    if (inactive.has(task) && (!visible || !completedAt)) continue;
     if (['要確認', '取得失敗'].includes(latest.stage)) task.review = true;
     if (visible) {
       const custom = path?.kind === latest.kind && confirmed.every(e => e.position !== undefined);
@@ -148,6 +181,16 @@ function attachProgress_(tasks, rows, definitions) {
       if (!current) { valid = false; continue; }
       task.progress = {...present(current), visible, confirmed: usable.slice(-10).map(present)};
       if (custom) task.progress.steps = path.labels;
+      if (completedAt) {
+        task.progress.completedAt = completedAt;
+        task.progress.history = events.slice(start).filter(e => custom || e.stage).slice(-10)
+          .map(e => ({stage: present(e).stage, at: e.at}));
+        if (inactive.has(task)) completed.push({title: task.title, progress: task.progress});
+        else {
+          task.nextAt = '';
+          task.waiting = false;
+        }
+      }
     }
     else if (latest.stage === '中止') task.cancelled = true;
   }
@@ -221,10 +264,12 @@ function readDashboard_({sheetId, ranges}) {
         (state === 'not_run' && label !== '未実行（予定前）')});
   }
   if (tasks.length !== Number(count[1])) throw new Error('Incomplete list');
+  const completed = [];
   const progressComplete = attachProgress_(tasks, result.valueRanges[expected.length + 1].values,
-    result.valueRanges[expected.length + 2]?.values);
-  attachCardOrder_(tasks, result.valueRanges[expected.length + 3]?.values);
+    result.valueRanges[expected.length + 2]?.values, completed);
+  completed.sort((a, b) => b.progress.completedAt.localeCompare(a.progress.completedAt));
+  attachCardOrder_([...tasks, ...completed], result.valueRanges[expected.length + 3]?.values);
   tasks.sort((a, b) => Number(b.review) - Number(a.review) ||
     (Date.parse(a.nextAt) || Infinity) - (Date.parse(b.nextAt) || Infinity));
-  return {tasks, reflectedAt, fetchedAt: new Date().toISOString(), progressComplete};
+  return {tasks, completed, reflectedAt, fetchedAt: new Date().toISOString(), progressComplete};
 }

@@ -212,10 +212,54 @@ with sync_playwright() as playwright:
                         assert page.locator('summary').nth(3).locator('.milestones .current').inner_text() == '配達'
                         page.evaluate('data => showDashboard(data)', fixture)
                         assert page.locator('h3').all_text_contents() == [t['title'] for t in fixture['tasks']]
+                        # Exercise the actual deadline with a local clock, including a suspended page.
+                        calls_before = calls.copy()
+                        page.evaluate("""data => {
+                            const at = '2026-01-01T12:00:00+09:00';
+                            const end = Date.parse(at) + 72 * 3600000;
+                            window.realNow = Date.now;
+                            window.testNow = end - 1;
+                            Date.now = () => window.testNow;
+                            const progress = {visible:true,kind:'配送',at,stage:'配達完了',completedAt:at,
+                                confirmed:[{stage:'配達完了',at}], history:[{stage:'配達完了',at}]};
+                            data.tasks[1].progress = progress;
+                            data.tasks[1].nextAt = '';
+                            data.completed = [{title:'架空の終了便',progress}];
+                            showDashboard(data);
+                        }""", fixture)
+                        finished = page.locator('#tasks > ul > li').nth(1)
+                        assert finished.locator('.state').inner_text() == '完了'
+                        assert finished.locator('.fill').evaluate('el => el.style.width') == '100%'
+                        assert finished.locator('.next').count() == 0
+                        assert '次回確認' not in finished.text_content()
+                        archive = page.locator('.completed')
+                        assert archive.locator('h3').is_hidden()
+                        archive.locator(':scope > summary').tap()
+                        assert archive.locator('.meter').is_visible()
+                        archive.locator('li details summary').tap()
+                        assert archive.locator('.log').is_visible()
+                        assert page.evaluate('document.documentElement.scrollWidth === innerWidth')
+                        page.evaluate('window.testNow += 1')
+                        archive.locator('.meter').wait_for(state='detached', timeout=3000)
+                        for row in [finished, archive.locator('li details')]:
+                            assert row.locator('summary .meter,.stage,.check,.next').count() == 0
+                            assert row.locator('.state').inner_text() == '完了'
+                            assert row.locator('.log li span').all_text_contents() == ['配達完了']
+                        assert archive.locator('.log').is_visible()
+                        page.evaluate("window.testNow += 1000; document.dispatchEvent(new Event('visibilitychange'))")
+                        page.locator('#filters [data-key="progress"]').tap()
+                        assert archive.count() == 0
+                        page.locator('#filters [data-key="all"]').tap()
+                        assert archive.locator('h3').text_content() == '架空の終了便'
+                        assert archive.locator('.meter').count() == 0
+                        assert page.locator('#tasks > ul > li').count() == len(fixture['tasks'])
+                        assert calls == calls_before
+                        page.evaluate('Date.now = window.realNow')
                         second.get_by_role('button', name='ログアウト').tap()
                         second.get_by_text('Google アカウントで本人確認してください。').wait_for()
                         assert 'logout' in calls
                         page.locator('#dashboard').wait_for(state='hidden')
+                        assert page.locator('#tasks h3').count() == 0
                         assert page.reload().ok
                         page.get_by_text('Google アカウントで本人確認してください。').wait_for()
                         assert page.locator('#dashboard').is_hidden()

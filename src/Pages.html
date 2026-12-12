@@ -59,7 +59,12 @@ h3{font-size:14px;line-height:1.5;font-weight:600;overflow-wrap:anywhere}
 .next time{color:#d6dce8}
 .next svg,.stage svg{width:15px;height:15px}
 .next .chev{margin-left:auto;color:#8d98a9}
-details[open] .chev{transform:rotate(180deg)}
+details[open]>summary .chev{transform:rotate(180deg)}
+.completed{margin-top:16px;background:transparent}
+.completed>summary{display:flex;align-items:center;justify-content:space-between;color:var(--sub);font-size:13px;font-weight:600}
+.completed>ul{padding:0 8px 8px}
+.state[data-tone=done]{margin-left:auto;background:#102d39;color:#8de3fa}
+.statusline .chev{width:15px;margin-top:1px;color:var(--sub)}
 .stage,.check{display:flex;align-items:center;gap:4px 6px;flex-wrap:wrap;font-size:12px;line-height:18px;margin-top:9px;color:var(--sub)}
 .stage strong,.stage svg{color:var(--blue)}
 .stage.unknown strong,.stage.unknown svg{color:var(--sub)}

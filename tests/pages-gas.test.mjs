@@ -232,6 +232,47 @@ test('Only explicit Dot choices enable progress, and later decisions supersede t
   assert.equal(task(['更新なし','表示']).progress.confirmed.length, 0);
 });
 
+test('Only explicit, opted-in completions survive removal and repeated checks do not reset time', () => {
+  const ctx = vm.createContext({});
+  vm.runInContext(readFileSync(new URL('../gas-pages/Read.gs', import.meta.url), 'utf8'), ctx);
+  const header = ['タスク名','区分','進捗','記録日時（JST）','完了数（任意）','総数（任意）','バー表示','段階キー'];
+  const definitions = [['タスク名','区分','順番','段階キー','表示名','対応する進捗'],
+    ['架空の編集','作業',10,'draft','下書き','進行中'], ['架空の編集','作業',20,'publish','公開','完了']];
+  function run(events, active = false, kind = '作業', opt = '表示') {
+    const title = '架空の編集';
+    const tasks = active ? [{title, waiting:true, nextAt:'later', state:'ok'}] : [];
+    const completed = [];
+    const rows = events.map(([stage, key = '', choice], i) =>
+      [title,kind,stage,'2026-01-02 10:0' + i + ':31','','',choice ?? (i ? '' : opt),key]);
+    const valid = ctx.attachProgress_(tasks, [header,...rows.reverse()], definitions, completed);
+    return {valid, task:tasks[0], archived:completed[0]};
+  }
+  for (const event of [['','publish'], ['取得失敗'], ['保留'], ['中止'], ['更新なし'], ['確認待ち']]) {
+    const events = [['進行中'],event];
+    assert.equal(run(events).archived, undefined);
+    assert.equal(run(events,true).task.progress?.completedAt, undefined);
+  }
+  assert.equal(run([['完了']],false,'作業','').archived, undefined);
+  assert.equal(run([['完了','draft']]).valid,false);
+  assert.equal(run([['完了'],['中止']]).archived,undefined);
+  assert.equal(run([['完了'],['未着手']]).archived,undefined);
+  assert.equal(run([['完了'],['保留','','非表示']]).archived,undefined);
+  const events = [['進行中'],['更新なし'],['完了','publish'],['完了'],['取得失敗']];
+  const {valid, archived} = run(events);
+  assert.ok(valid);
+  assert.deepEqual(Object.keys(archived),['title','progress']);
+  assert.equal(archived.progress.completedAt, '2026-01-02T10:02:31+09:00');
+  assert.equal(archived.progress.history[1].stage, '更新なし');
+  assert.equal(archived.progress.confirmed.at(-1).stage, '公開');
+  const active = run(events,true);
+  assert.equal(active.archived, undefined);
+  assert.equal(active.task.nextAt, '');
+  assert.equal(active.task.waiting, false);
+  assert.equal(active.task.progress.completedAt,archived.progress.completedAt);
+  assert.equal(run([['国内配送'],['配達完了']],false,'配送').archived.progress.completedAt,
+    '2026-01-02T10:01:31+09:00');
+});
+
 test('Delivery checks retain the last confirmed stage and its original timestamp', () => {
   const context = vm.createContext({});
   vm.runInContext(readFileSync(new URL('../gas-pages/Read.gs', import.meta.url), 'utf8'), context);
