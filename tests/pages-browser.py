@@ -84,7 +84,7 @@ with sync_playwright() as playwright:
                         assert page.locator('#dashboard').is_hidden()
                     else:
                         page.locator('#dashboard').wait_for(state='visible')
-                        assert page.locator('.state').all_text_contents() == ['一部未確認', '正常', '正常', '正常', '正常']
+                        assert page.locator('.state').all_text_contents() == ['実行 · 一部未確認', '実行 · 正常', '正常', '正常', '実行 · 正常']
                         assert page.locator('details[open]').count() == 0
                         assert page.locator('summary .meter:visible').count() == 3
                         assert page.locator('summary .milestones .current').inner_text() == '配達'
@@ -93,7 +93,10 @@ with sync_playwright() as playwright:
                         unknown = page.locator('summary').last
                         assert unknown.locator('.rail').is_visible()
                         assert unknown.locator('.fill,.current,.recorded').count() == 0
-                        assert '配送段階は未確認' in unknown.inner_text()
+                        assert unknown.locator('.stage strong').inner_text() == '未確認'
+                        assert unknown.locator('.stage time').count() == 0
+                        assert unknown.locator('.check strong').inner_text() == '更新なし'
+                        assert unknown.locator('.check time').inner_text() == '12/11 07:00'
                         assert unknown.locator('.next').inner_text() == '不明'
                         assert page.locator('summary .next .clock').count() == 4
                         assert page.locator('summary .meter progress').count() == 1
@@ -103,7 +106,12 @@ with sync_playwright() as playwright:
                         assert 'シート最終反映' in page.locator('#message').inner_text()
                         assert '画面取得' in page.locator('#message').inner_text()
                         page.get_by_role('button', name='進捗 3').tap()
-                        assert '取得失敗' in page.locator('.stage').first.inner_text()
+                        shipment = page.locator('summary').first
+                        assert shipment.locator('.stage strong').inner_text() == '国内配送'
+                        assert shipment.locator('.stage time').inner_text() == '12/10 10:00'
+                        assert shipment.locator('.check strong').inner_text() == '取得失敗'
+                        assert shipment.locator('.check time').inner_text() == '12/11 08:45'
+                        assert page.locator('.check strong').nth(1).inner_text() == '段階を確認'
                         assert page.locator('progress').count() == 1
                         assert page.locator('progress').get_attribute('value') == '3'
                         assert page.locator('progress').get_attribute('max') == '5'
@@ -133,6 +141,22 @@ with sync_playwright() as playwright:
                         assert second.goto(origin + '/').ok
                         second.locator('#dashboard').wait_for(state='visible')
                         assert calls[-1] == 'resume'
+                        # Exercise the same delivery card across checks without changing its milestone.
+                        for outcome in ('更新なし', '取得失敗', '要確認', '未確認'):
+                            row = fixture['tasks'][0]
+                            page.evaluate("""([row, outcome]) => {
+                                row.progress.stage = outcome;
+                                row.waiting = false;
+                                row.nextAt = '2026-12-11T19:00:00+09:00';
+                                document.querySelector('#tasks ul').replaceChildren(card(row));
+                            }""", [row, outcome])
+                            assert shipment.locator('.next').inner_text() == '12/11 19:00'
+                            assert shipment.locator('.stage strong').inner_text() == '国内配送'
+                            assert shipment.locator('.stage time').inner_text() == '12/10 10:00'
+                            assert shipment.locator('.check strong').inner_text() == outcome
+                            assert shipment.locator('.check time').inner_text() == '12/11 08:45'
+                            assert shipment.locator('.fill').evaluate('el => el.style.width') == '75%'
+                            assert page.evaluate('document.documentElement.scrollWidth === innerWidth')
                         for kind, stage, expected in [('配送', '国際輸送', '40%'), ('配送', '配達完了', '100%'),
                                                       ('作業', '確認待ち', '66.6667%')]:
                             result = page.evaluate("""([kind,stage]) => {

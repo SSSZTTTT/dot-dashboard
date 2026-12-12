@@ -200,3 +200,22 @@ test('Only explicit Dot choices enable progress, and later decisions supersede t
   assert.equal(task(['進行中','表示'], ['中止']).progress, undefined);
   assert.equal(task(['更新なし','表示']).progress.confirmed.length, 0);
 });
+
+test('Delivery checks retain the last confirmed stage and its original timestamp', () => {
+  const context = vm.createContext({});
+  vm.runInContext(readFileSync(new URL('../gas-pages/Read.gs', import.meta.url), 'utf8'), context);
+  const rows = [['タスク名','区分','進捗','記録日時（JST）','完了数（任意）','総数（任意）','バー表示']];
+  const title = '架空の配送';
+  for (const [i, stage] of ['更新なし','国際輸送','更新なし','取得失敗','要確認'].entries()) {
+    rows.push([title, '配送', stage, '2026-12-11 10:0' + i, '', '', i === 0 ? '表示' : '']);
+    const task = {title};
+    assert.equal(context.attachProgress_([task], rows), true);
+    assert.equal(task.progress.stage, stage);
+    assert.equal(task.progress.at, '2026-12-11T10:0' + i + ':00+09:00');
+    assert.equal(task.progress.confirmed.length, i ? 1 : 0);
+    if (i) {
+      assert.equal(task.progress.confirmed[0].stage, '国際輸送');
+      assert.equal(task.progress.confirmed[0].at, '2026-12-11T10:01:00+09:00');
+    }
+  }
+});

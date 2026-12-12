@@ -60,14 +60,17 @@ h3{font-size:14px;line-height:1.5;font-weight:600;overflow-wrap:anywhere}
 .next svg,.stage svg{width:15px;height:15px}
 .next .chev{margin-left:auto;color:#8d98a9}
 details[open] .chev{transform:rotate(180deg)}
-.stage{gap:4px 6px;flex-wrap:wrap;font-size:12px;line-height:18px;margin-top:10px;color:var(--blue)}
-.stage .event{color:var(--sub);border-left:1px solid #455063;padding-left:6px}
-.stage .warning{color:var(--amber)}
+.stage,.check{display:flex;align-items:center;gap:4px 6px;flex-wrap:wrap;font-size:12px;line-height:18px;margin-top:9px;color:var(--sub)}
+.stage strong,.stage svg{color:var(--blue)}
+.stage.unknown strong,.stage.unknown svg{color:var(--sub)}
+.check{margin-top:8px}
+.check strong{color:var(--text);font-weight:500}
+.check .warning{color:var(--amber)}
 .log{display:grid;gap:4px;margin-top:10px}
 .log li{color:var(--sub);font-size:12px}
 .log li{display:flex;justify-content:space-between}
 .stage strong{font-weight:600}
-.stage time{margin-left:auto;color:var(--sub);font-size:11px}
+.stage time,.check time{margin-left:auto;color:var(--sub);font-size:11px;white-space:nowrap}
 .meter{gap:4px;margin-top:7px}
 .milestones{display:grid;grid-template-columns:repeat(var(--stops),minmax(0,1fr));gap:0;position:relative;margin:12px -6px 0}
 .rail{position:absolute;inset:5px calc(50% / var(--stops)) auto;height:5px;background:#414c5d;border-radius:6px}
