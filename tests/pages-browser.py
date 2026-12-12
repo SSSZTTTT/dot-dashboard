@@ -12,9 +12,14 @@ fixture = {
     'reflectedAt': '2026-12-11T03:00:00+09:00',
     'fetchedAt': '2026-12-11T09:00:00+09:00',
     'tasks': [{'title': '架空の要対応', 'label': '一部未確認', 'state': 'unverified', 'review': True,
-               'frequency': '<img src=x>', 'waiting': True, 'nextAt': ''},
+               'frequency': '<img src=x>', 'waiting': True, 'nextAt': '',
+               'progress': {'kind': '配送', 'stage': '取得失敗', 'at': '2026-12-11T08:45:00+09:00',
+                            'confirmed': [{'stage': '発送済み', 'at': '2026-12-09T08:00:00+09:00'},
+                                          {'stage': '国内配送', 'at': '2026-12-10T10:00:00+09:00'}]}},
               {'title': '架空の予定', 'label': '正常', 'state': 'ok', 'review': False,
-               'nextAt': '2026-12-15T18:00:00+09:00'}]
+               'nextAt': '2026-12-15T18:00:00+09:00',
+               'progress': {'kind': '作業', 'stage': '進行中', 'at': '2026-12-11T07:00:00+09:00',
+                            'confirmed': [{'stage': '進行中', 'at': '2026-12-11T07:00:00+09:00', 'done': 3, 'total': 5}]}}]
 }
 with sync_playwright() as playwright:
     binary = r'C:\Program Files\Google\Chrome\Application\chrome.exe' if os.name == 'nt' else '/usr/bin/chromium'
@@ -59,7 +64,7 @@ with sync_playwright() as playwright:
                               json.dumps(message) + ',' + json.dumps(origin) + ');</script>')
             context.route(endpoint, rpc)
             assert page.goto(origin + '/').ok
-            assert page.locator('#mode').inner_text() == '本人専用・閲覧のみ'
+            assert page.locator('#mode').count() == 0
             assert page.locator('#dashboard').is_hidden()
             assert '架空の要対応' not in page.content()
             if account == 'unconfigured':
@@ -78,12 +83,23 @@ with sync_playwright() as playwright:
                         assert page.locator('#tasks img').count() == 0
                         assert 'シート最終反映' in page.locator('#message').inner_text()
                         assert '画面取得' in page.locator('#message').inner_text()
+                        page.get_by_role('button', name='進捗 2').tap()
+                        assert page.locator('.route').inner_text() == '発送済み → 国内配送'
+                        assert '取得失敗' in page.locator('.stage').first.inner_text()
+                        assert page.locator('progress').count() == 1
+                        assert page.locator('progress').get_attribute('value') == '3'
+                        assert page.locator('progress').get_attribute('max') == '5'
+                        assert page.locator('.info').first.is_hidden()
+                        page.locator('summary').first.tap()
+                        assert page.locator('.info').first.is_visible()
+                        assert page.locator('.run').first.locator('li').count() == 3
+                        assert page.evaluate('document.documentElement.scrollWidth === innerWidth')
                         page.get_by_role('button', name='待機中 1').tap()
                         assert '待機中（メール受信時）' in page.locator('#tasks').inner_text()
                         page.get_by_role('button', name='要確認 1').tap()
                         assert page.locator('h3').all_text_contents() == ['架空の要対応']
-                        page.get_by_role('button', name='次回予定あり 1').tap()
-                        assert page.locator('#tasks time').inner_text() == '2026/12/15 18:00'
+                        page.get_by_role('button', name='次回予定 1').tap()
+                        assert page.locator('.next time').inner_text() == '12/15 18:00'
                         page.locator('#refresh').tap()
                         page.locator('#dashboard').wait_for(state='visible')
                         assert page.locator('h3').all_text_contents() == ['架空の予定']

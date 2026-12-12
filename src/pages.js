@@ -1,3 +1,23 @@
+const messages = {
+  AUTH_REQUIRED: '本人確認ができませんでした。専用の Google アカウントで開いてください。',
+  UNCONFIGURED: '本人用ダッシュボードの接続設定が完了していません。',
+  READ_FAILED: '読み込みに失敗しました。ページを開き直してください。'
+};
+const dateFormatter = new Intl.DateTimeFormat('ja-JP', {
+  timeZone: 'Asia/Tokyo', year: 'numeric', month: '2-digit', day: '2-digit',
+  hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
+});
+const message = document.getElementById('message');
+const dashboard = document.getElementById('dashboard');
+function element(tag, value) {
+  const node = document.createElement(tag);
+  if (value !== undefined) node.textContent = value;
+  return node;
+}
+function unavailable(code) {
+  dashboard.hidden = true;
+  message.textContent = messages[code] || messages.READ_FAILED;
+}
 const login = document.getElementById('login');
 const clear = document.getElementById('clear');
 const refresh = document.getElementById('refresh');
@@ -114,15 +134,143 @@ function resetView() {
   document.getElementById('tasks').replaceChildren();
 }
 
+const workSteps = ['未着手', '進行中', '確認待ち', '完了'];
+const icons = {
+  clock: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0M12 7v5l3 2',
+  mail: 'M3 5h18v14H3zM3 6l9 7 9-7',
+  chev: 'M6 9l6 6 6-6',
+  box: 'M3 7l9-5 9 5v10l-9 5-9-5zM3 7l9 5 9-5M12 12v10M7.5 4.5l9 5',
+  work: 'M4 4h16v16H4zM8 12l3 3 5-6'
+};
+function icon(key) {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.setAttribute('class', key);
+  const path = document.createElementNS(svg.namespaceURI, 'path');
+  path.setAttribute('d', icons[key]);
+  svg.append(path);
+  return svg;
+}
+function timestamp(value) {
+  const full = dateFormatter.format(new Date(value));
+  const time = element('time', full.slice(5));
+  time.dateTime = value;
+  time.title = full + ' JST';
+  time.setAttribute('aria-label', time.title);
+  return time;
+}
+function progressView(record, summary, info) {
+  const {kind, stage, at, confirmed} = record;
+  const latest = confirmed[confirmed.length - 1];
+  const delivery = kind === '配送';
+  const line = element('div');
+  line.className = 'stage';
+  line.append(icon(delivery ? 'box' : 'work'), element('strong', kind + ' · ' + (latest?.stage || stage)));
+  const counted = !delivery && latest && Number.isInteger(latest.total) && latest.total > 0 &&
+    Number.isInteger(latest.done) && latest.done >= 0 && latest.done <= latest.total;
+  if (counted) line.append(element('span', latest.done + ' / ' + latest.total));
+  if (latest && latest.stage !== stage) {
+    const event = element('span', stage);
+    event.className = 'event';
+    line.append(event);
+  }
+  if (stage === '取得失敗' || stage === '要確認') line.lastElementChild.classList.add('warning');
+  line.append(timestamp(at));
+  summary.append(line);
+  if (latest && !delivery) {
+    const meter = element('div');
+    meter.className = 'meter';
+    if (counted) {
+      const bar = element('progress');
+      bar.max = latest.total;
+      bar.value = latest.done;
+      bar.setAttribute('aria-label', '完了数');
+      meter.append(bar);
+    } else {
+      meter.setAttribute('aria-label', latest.stage);
+      meter.setAttribute('role', 'img');
+      workSteps.forEach(label => {
+        const segment = element('i');
+        if (label === latest.stage) segment.className = 'on';
+        meter.append(segment);
+      });
+    }
+    summary.append(meter);
+    const path = element('ol');
+    path.className = 'path';
+    workSteps.forEach(label => {
+      const step = element('li', label);
+      if (label === latest.stage) step.className = 'current';
+      path.append(step);
+    });
+    info.append(path);
+  }
+  if (delivery && confirmed.length > 1) {
+    const path = element('div');
+    path.className = 'route';
+    path.textContent = confirmed.slice(-3).map(event => event.stage).join(' → ');
+    summary.append(path);
+  }
+  const log = element('ol');
+  log.className = 'log';
+  const entries = latest?.stage === stage ? confirmed : [...confirmed, record];
+  for (const event of entries) {
+    const entry = element('li');
+    entry.append(element('span', event.stage), timestamp(event.at));
+    log.append(entry);
+  }
+  info.append(log);
+}
+function card(row) {
+  const item = element('li');
+  const details = element('details');
+  const summary = element('summary');
+  const line = element('div');
+  line.className = 'statusline';
+  const status = element('span', row.label);
+  status.className = 'state';
+  status.dataset.tone = row.state === 'failed' ? 'bad' : row.review ? 'warn' :
+    row.state === 'not_run' ? 'idle' : 'good';
+  line.append(element('h3', row.title), status);
+  const next = element('div');
+  next.className = 'next';
+  next.append(icon(row.waiting ? 'mail' : 'clock'));
+  if (row.waiting) next.append('待機中（メール受信時）');
+  else if (row.nextAt) next.append(row.progress ? '次回確認' : '次回予定', timestamp(row.nextAt));
+  else next.append('次回予定　不明');
+  next.append(icon('chev'));
+  summary.append(line, next);
+  const info = element('div');
+  info.className = 'info';
+  const frequency = element('p');
+  frequency.append(element('span', '実行頻度'), element('span', row.frequency));
+  info.append(frequency);
+  if (row.progress) progressView(row.progress, summary, info);
+  const timeline = element('ol');
+  timeline.className = 'run';
+  timeline.setAttribute('aria-label', '実行状況');
+  for (const [label, value, fallback] of [['最終起動', row.lastRunAt, '記録なし'], ['結果確認', row.checkedAt, '記録なし'],
+    ['次回予定', row.nextAt, row.waiting ? 'メール待機' : '不明']]) {
+    const step = element('li', label);
+    if (value && label !== '次回予定') step.className = 'done';
+    step.append(value ? timestamp(value) : element('span', fallback));
+    timeline.append(step);
+  }
+  info.append(timeline);
+  details.append(summary, info);
+  item.append(details);
+  return item;
+}
 function showDashboard(data) {
   if (!Array.isArray(data?.tasks) || !Number.isFinite(Date.parse(data.fetchedAt)) ||
-      !Number.isFinite(Date.parse(data.reflectedAt))) {
-    throw new Error('Expected task list');
-  }
+      !Number.isFinite(Date.parse(data.reflectedAt))) throw new Error('Expected task list');
   const groups = [
     ['all', 'すべて', data.tasks],
     ['review', '要確認', data.tasks.filter(row => row.review)],
-    ['upcoming', '次回予定あり', data.tasks.filter(row => row.nextAt)
+    ['progress', '進捗', data.tasks.filter(row => row.progress)
+      .sort((a,b) => Date.parse(b.progress.at) - Date.parse(a.progress.at))],
+    ['upcoming', '次回予定', data.tasks.filter(row => row.nextAt)
       .sort((a, b) => Date.parse(a.nextAt) - Date.parse(b.nextAt))],
     ['waiting', '待機中', data.tasks.filter(row => row.waiting)]
   ];
@@ -130,28 +278,32 @@ function showDashboard(data) {
   function select(key, rows) {
     filter = key;
     for (const button of filters.children) button.setAttribute('aria-pressed', String(button.dataset.key === key));
-    renderList('tasks', rows, '該当するタスクはありません。', (row, details, item) => {
-      const status = element('span', row.label);
-      status.className = 'state';
-      status.dataset.tone = item.dataset.tone = row.review ? (row.state === 'failed' ? 'bad' : 'warn') : 'good';
-      item.append(status);
-      field(details, '次回予定', row.waiting ? '待機中（メール受信時）' : row.nextAt, !row.waiting);
-      field(details, '実行頻度', row.frequency);
-      field(details, '最終起動', row.lastRunAt, true);
-      field(details, '結果確認', row.checkedAt, true);
-    });
+    const list = element('ul');
+    for (const row of rows) list.append(card(row));
+    const empty = element('p', key === 'progress' ? '進捗記録に表示できる項目がありません。' : '該当するタスクはありません。');
+    empty.className = 'empty';
+    document.getElementById('tasks').replaceChildren(rows.length ? list : empty);
   }
   for (const [key, label, rows] of groups) {
-    const button = element('button', label + ' ' + rows.length);
+    const button = element('button', label + ' ');
+    button.append(element('b', rows.length));
+    button.setAttribute('aria-label', label + ' ' + rows.length);
     button.dataset.key = key;
     button.addEventListener('click', () => select(key, rows));
     filters.append(button);
   }
   select(filter, groups.find(group => group[0] === filter)[2]);
-  message.style.whiteSpace = 'pre-line';
-  message.textContent = 'シート最終反映　' + dateFormatter.format(new Date(data.reflectedAt)) +
-    '\n画面取得　　　　' + dateFormatter.format(new Date(data.fetchedAt)) +
-    '\n毎日 03:00 に差分更新（日本時間）。予定と結果は最終反映時点の記録です。';
+  const facts = element('span');
+  facts.className = 'facts';
+  for (const [name, at] of [['シート最終反映', data.reflectedAt], ['画面取得', data.fetchedAt]]) {
+    const fact = element('span', name);
+    fact.append(timestamp(at));
+    facts.append(fact);
+  }
+  const note = element('span', '予定・結果はシート反映時点 ｜ 毎日 03:00 差分更新（JST）');
+  note.className = 'note';
+  message.replaceChildren(facts, note);
+  document.getElementById('notice').hidden = data.progressComplete !== false;
   dashboard.hidden = false;
   refresh.hidden = false;
   clear.hidden = false;

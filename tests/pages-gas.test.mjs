@@ -66,14 +66,20 @@ test('Pages GAS authorizes one-time Google codes and expires, renews, and revoke
     Sheets: {Spreadsheets: {Values: {batchGet(id, options) {
       reads++;
       assert.equal(id, 'synthetic-id');
-      assert.deepEqual([...options.ranges], ["'タスク一覧'!A6:A", "'タスク一覧'!C6:F", "'タスク一覧'!K6:K", "'タスク一覧'!M6:M", "'タスク一覧'!A2:A3"]);
+      assert.deepEqual([...options.ranges], ["'タスク一覧'!A6:A", "'タスク一覧'!C6:F", "'タスク一覧'!K6:K", "'タスク一覧'!M6:M", "'タスク一覧'!A2:A3", "'進捗記録'!A4:F"]);
       return {valueRanges: [
         {values: [['状態'], ['停止'], ['有効'], [], ['有効'], ['有効']]},
         {values: [['タスク名', '実行時刻・頻度', '次回実行予定（JST）', '最終起動記録（JST）'],
           ['除外対象'], ['架空 <script>', '毎日', '2026/12/15 18:00'], [], ['架空の予定', 'メール受信'], ['架空のイベント', 'Gmail']]},
         {values: [['直近実行結果'], [], ['一部未確認'], [], ['未実行（予定前）'], ['正常']]},
         {values: [['結果確認日時（JST）'], [], ['2026-12-11 10:00 JST'], [], ['2026-12-11 10:00 JST'], ['2026-12-11 10:00 JST']]},
-        {values: [['2026-12-11 03:00 JST 時点（毎日03:00差分更新）'], ['稼働中 ' + count + '件']]}
+        {values: [['2026-12-11 03:00 JST 時点（毎日03:00差分更新）'], ['稼働中 ' + count + '件']]},
+        {values: [['タスク名','区分','進捗','記録日時（JST）','完了数（任意）','総数（任意）'],
+          ['架空 <script>', '配送', '取得失敗', '2026-12-11 17:30'],
+          ['架空 <script>', '配送', '国内配送', '2026-12-11 16:30'],
+          ['架空 <script>', '配送', '国際輸送', '2026-12-11 14:30'],
+          ['架空の予定', '作業', '進行中', '2026-12-11 09:30', '3', '5'],
+          ['架空の予定', '作業', '更新なし', '2026-12-11 10:30']]}
       ]};
     }}}}
   });
@@ -118,6 +124,12 @@ test('Pages GAS authorizes one-time Google codes and expires, renews, and revoke
   assert.ok(html.includes('\\u003cscript>'));
   const tasks = result(html).data.tasks;
   assert.equal(tasks.length, 3);
+  assert.ok(result(html).data.progressComplete);
+  assert.deepEqual(tasks[0].progress.confirmed.map(e => e.stage), ['国際輸送', '国内配送']);
+  assert.equal(tasks[0].progress.stage, '取得失敗');
+  assert.equal(tasks[1].progress.confirmed[0].done, 3);
+  assert.equal(tasks[1].progress.confirmed[0].total, 5);
+  assert.equal(tasks[2].progress, undefined);
   assert.equal(tasks[0].title, '架空 <script>');
   assert.equal(tasks[0].nextAt, '2026-12-15T18:00:00+09:00');
   assert.equal(tasks[0].checkedAt, '2026-12-11T10:00:00+09:00');
