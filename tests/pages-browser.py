@@ -1,4 +1,5 @@
 import json
+import os
 from pathlib import Path
 from urllib.parse import parse_qs
 from playwright.sync_api import sync_playwright
@@ -8,14 +9,16 @@ origin = 'https://dot.example.test'
 endpoint = 'https://script.google.com/macros/s/dummy/exec'
 test_token = '1' * 64
 fixture = {
-    'actions': [{'title': '架空の要対応', 'dueAt': '2026-12-15T18:00:00+09:00', 'reason': '確認する'}],
-    'watches': [{'title': '架空の監視', 'checkedAt': '2026-12-11T09:00:00+09:00',
-                 'nextAt': '2026-12-12T09:00:00+09:00', 'reason': '次の結果を待つ'}],
-    'schedules': [{'title': '架空の稼働 ' + state, 'state': state, 'lastRunAt': '', 'nextAt': ''}
-                  for state in ('ok', 'unchanged', 'not_run', 'unverified', 'failed')]
+    'reflectedAt': '2026-12-11T03:00:00+09:00',
+    'fetchedAt': '2026-12-11T09:00:00+09:00',
+    'tasks': [{'title': '架空の要対応', 'label': '一部未確認', 'state': 'unverified', 'review': True,
+               'frequency': '<img src=x>', 'waiting': True, 'nextAt': ''},
+              {'title': '架空の予定', 'label': '正常', 'state': 'ok', 'review': False,
+               'nextAt': '2026-12-15T18:00:00+09:00'}]
 }
 with sync_playwright() as playwright:
-    browser = playwright.chromium.launch(executable_path='/usr/bin/chromium', args=['--no-sandbox'])
+    binary = r'C:\Program Files\Google\Chrome\Application\chrome.exe' if os.name == 'nt' else '/usr/bin/chromium'
+    browser = playwright.chromium.launch(executable_path=binary)
     for width in (320, 390, 430):
         for account in ('unconfigured', 'signed-out', 'different', 'owner'):
             test_endpoint = '' if account == 'unconfigured' else endpoint
@@ -56,7 +59,7 @@ with sync_playwright() as playwright:
                               json.dumps(message) + ',' + json.dumps(origin) + ');</script>')
             context.route(endpoint, rpc)
             assert page.goto(origin + '/').ok
-            assert page.locator('#mode').inner_text() == 'ダミー版'
+            assert page.locator('#mode').inner_text() == '本人専用・閲覧のみ'
             assert page.locator('#dashboard').is_hidden()
             assert '架空の要対応' not in page.content()
             if account == 'unconfigured':
@@ -71,14 +74,24 @@ with sync_playwright() as playwright:
                         assert page.locator('#dashboard').is_hidden()
                     else:
                         page.locator('#dashboard').wait_for(state='visible')
-                        assert page.locator('.state').all_text_contents() == ['正常', '変化なし', '未実行', '結果未確認', '失敗']
-                        assert page.locator('#actions time').inner_text() == '2026/12/15 18:00'
-                        assert page.locator('#watches dt').all_text_contents() == ['最終確認', '次回', '理由']
+                        assert page.locator('.state').all_text_contents() == ['一部未確認', '正常']
+                        assert page.locator('#tasks img').count() == 0
+                        assert 'シート最終反映' in page.locator('#message').inner_text()
+                        assert '画面取得' in page.locator('#message').inner_text()
+                        page.get_by_role('button', name='待機中 1').tap()
+                        assert '待機中（メール受信時）' in page.locator('#tasks').inner_text()
+                        page.get_by_role('button', name='要確認 1').tap()
+                        assert page.locator('h3').all_text_contents() == ['架空の要対応']
+                        page.get_by_role('button', name='次回予定あり 1').tap()
+                        assert page.locator('#tasks time').inner_text() == '2026/12/15 18:00'
+                        page.locator('#refresh').tap()
+                        page.locator('#dashboard').wait_for(state='visible')
+                        assert page.locator('h3').all_text_contents() == ['架空の予定']
                         assert page.evaluate('document.documentElement.scrollWidth === innerWidth')
                         assert page.evaluate('innerWidth') == width
                         assert page.reload().ok
                         page.locator('#dashboard').wait_for(state='visible')
-                        assert calls == ['prepare', 'read', 'resume']
+                        assert calls == ['prepare', 'read', 'resume', 'resume']
                         second = context.new_page()
                         assert second.goto(origin + '/').ok
                         second.locator('#dashboard').wait_for(state='visible')

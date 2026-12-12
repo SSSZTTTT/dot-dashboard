@@ -12,13 +12,13 @@ test('Pages GAS authorizes one-time Google codes and expires, renews, and revoke
   let exchanged = false;
   let now = Date.now();
   let locked = false;
+  let count = 3;
   const idleTime = 30 * 24 * 60 * 60 * 1000;
   const origin = 'https://sssztttt.github.io';
   const settings = {
     DOT_PAGES_ORIGIN: origin, DOT_OWNER_EMAIL: 'owner@example.test', DOT_OWNER_SUB: '123',
     DOT_OAUTH_CLIENT_ID: 'example.apps.googleusercontent.com', DOT_OAUTH_CLIENT_SECRET: 'test-only',
-    DOT_SHEET_ID: 'synthetic-id', DOT_ACTIONS_RANGE: "'Demo'!A1:C10",
-    DOT_WATCHES_RANGE: "'Demo'!D1:G10", DOT_SCHEDULES_RANGE: "'Demo'!H1:K10"
+    DOT_TASKS_SHEET_ID: 'synthetic-id'
   };
   const response = (code, body) => ({getResponseCode: () => code, getContentText: () => JSON.stringify(body)});
   const context = vm.createContext({
@@ -66,11 +66,14 @@ test('Pages GAS authorizes one-time Google codes and expires, renews, and revoke
     Sheets: {Spreadsheets: {Values: {batchGet(id, options) {
       reads++;
       assert.equal(id, 'synthetic-id');
-      assert.equal(options.ranges.length, 3);
+      assert.deepEqual([...options.ranges], ["'タスク一覧'!A6:A", "'タスク一覧'!C6:F", "'タスク一覧'!K6:K", "'タスク一覧'!M6:M", "'タスク一覧'!A2:A3"]);
       return {valueRanges: [
-        {values: [['title', 'dueAt', 'reason'], ['架空 <script>', '2026-12-15T18:00:00+09:00', '架空の理由']]},
-        {values: [['title', 'checkedAt', 'nextAt', 'reason']]},
-        {values: [['title', 'state', 'lastRunAt', 'nextAt'], ['架空の実行', 'unchanged']]}
+        {values: [['状態'], ['停止'], ['有効'], [], ['有効'], ['有効']]},
+        {values: [['タスク名', '実行時刻・頻度', '次回実行予定（JST）', '最終起動記録（JST）'],
+          ['除外対象'], ['架空 <script>', '毎日', '2026/12/15 18:00'], [], ['架空の予定', 'メール受信'], ['架空のイベント', 'Gmail']]},
+        {values: [['直近実行結果'], [], ['一部未確認'], [], ['未実行（予定前）'], ['正常']]},
+        {values: [['結果確認日時（JST）'], [], ['2026-12-11 10:00 JST'], [], ['2026-12-11 10:00 JST'], ['2026-12-11 10:00 JST']]},
+        {values: [['2026-12-11 03:00 JST 時点（毎日03:00差分更新）'], ['稼働中 ' + count + '件']]}
       ]};
     }}}}
   });
@@ -113,7 +116,16 @@ test('Pages GAS authorizes one-time Google codes and expires, renews, and revoke
   verified = true;
   const html = post(read);
   assert.ok(html.includes('\\u003cscript>'));
-  assert.equal(result(html).data.actions[0].title, '架空 <script>');
+  const tasks = result(html).data.tasks;
+  assert.equal(tasks.length, 3);
+  assert.equal(tasks[0].title, '架空 <script>');
+  assert.equal(tasks[0].nextAt, '2026-12-15T18:00:00+09:00');
+  assert.equal(tasks[0].checkedAt, '2026-12-11T10:00:00+09:00');
+  assert.deepEqual(tasks.map(row => row.review), [true, false, false]);
+  assert.equal(tasks[1].nextAt, '');
+  assert.ok(tasks[1].waiting);
+  assert.equal(result(html).data.reflectedAt, '2026-12-11T03:00:00+09:00');
+  assert.ok(!html.includes('除外対象'));
   for (const privateValue of ['fictional-token', 'test-only', email, 'synthetic-id']) {
     assert.ok(!html.includes(privateValue));
   }
@@ -129,7 +141,10 @@ test('Pages GAS authorizes one-time Google codes and expires, renews, and revoke
   const resume = {action: 'resume', token};
   now += idleTime - 1;
   const exchangeCount = exchanges;
-  assert.equal(result(post(resume)).data.actions[0].title, '架空 <script>');
+  assert.equal(result(post(resume)).data.tasks[0].title, '架空 <script>');
+  settings.DOT_TASKS_SHEET_ID = 'another-synthetic-id';
+  assert.equal(result(post(resume)).code, 'AUTH_REQUIRED');
+  settings.DOT_TASKS_SHEET_ID = 'synthetic-id';
   assert.equal(exchanges, exchangeCount);
   assert.equal(sessions()[0].expiresAt, now + idleTime);
   now += idleTime;
@@ -147,6 +162,8 @@ test('Pages GAS authorizes one-time Google codes and expires, renews, and revoke
   assert.equal(sessions().length, 5);
   assert.equal(result(post({...resume, token: oldestToken})).code, 'AUTH_REQUIRED');
   assert.ok(result(post({...resume, token: latestToken})).ok);
+  count = 4;
+  assert.deepEqual(result(post({...resume, token: latestToken})), {ok: false, code: 'READ_FAILED'});
   assert.ok(result(post({action: 'logout', token: latestToken})).ok);
   assert.equal(result(post({...resume, token: latestToken})).code, 'AUTH_REQUIRED');
   assert.equal(sessions().length, 4);

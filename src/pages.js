@@ -1,5 +1,8 @@
 const login = document.getElementById('login');
 const clear = document.getElementById('clear');
+const refresh = document.getElementById('refresh');
+const filters = document.getElementById('filters');
+let filter = 'all';
 const endpoint = globalThis.DOT_PAGES_CONFIG?.endpoint;
 const storageKey = 'dot-dashboard.session.v1';
 let session;
@@ -106,11 +109,51 @@ function loadGoogle() {
 function resetView() {
   dashboard.hidden = true;
   clear.hidden = true;
-  for (const id of ['actions', 'watches', 'schedules']) document.getElementById(id).replaceChildren();
+  refresh.hidden = true;
+  filters.replaceChildren();
+  document.getElementById('tasks').replaceChildren();
 }
 
 function showDashboard(data) {
-  render(data, true);
+  if (!Array.isArray(data?.tasks) || !Number.isFinite(Date.parse(data.fetchedAt)) ||
+      !Number.isFinite(Date.parse(data.reflectedAt))) {
+    throw new Error('Expected task list');
+  }
+  const groups = [
+    ['all', 'すべて', data.tasks],
+    ['review', '要確認', data.tasks.filter(row => row.review)],
+    ['upcoming', '次回予定あり', data.tasks.filter(row => row.nextAt)
+      .sort((a, b) => Date.parse(a.nextAt) - Date.parse(b.nextAt))],
+    ['waiting', '待機中', data.tasks.filter(row => row.waiting)]
+  ];
+  filters.replaceChildren();
+  function select(key, rows) {
+    filter = key;
+    for (const button of filters.children) button.setAttribute('aria-pressed', String(button.dataset.key === key));
+    renderList('tasks', rows, '該当するタスクはありません。', (row, details, item) => {
+      const status = element('span', row.label);
+      status.className = 'state';
+      status.dataset.tone = item.dataset.tone = row.review ? (row.state === 'failed' ? 'bad' : 'warn') : 'good';
+      item.append(status);
+      field(details, '次回予定', row.waiting ? '待機中（メール受信時）' : row.nextAt, !row.waiting);
+      field(details, '実行頻度', row.frequency);
+      field(details, '最終起動', row.lastRunAt, true);
+      field(details, '結果確認', row.checkedAt, true);
+    });
+  }
+  for (const [key, label, rows] of groups) {
+    const button = element('button', label + ' ' + rows.length);
+    button.dataset.key = key;
+    button.addEventListener('click', () => select(key, rows));
+    filters.append(button);
+  }
+  select(filter, groups.find(group => group[0] === filter)[2]);
+  message.style.whiteSpace = 'pre-line';
+  message.textContent = 'シート最終反映　' + dateFormatter.format(new Date(data.reflectedAt)) +
+    '\n画面取得　　　　' + dateFormatter.format(new Date(data.fetchedAt)) +
+    '\n毎日 03:00 に差分更新（日本時間）。予定と結果は最終反映時点の記録です。';
+  dashboard.hidden = false;
+  refresh.hidden = false;
   clear.hidden = false;
   login.hidden = true;
 }
@@ -182,8 +225,8 @@ async function prepare() {
           if (!result?.ok) {
             unavailable(result?.code);
           } else {
-            showDashboard(result.data);
             rememberSession(result.token);
+            showDashboard(result.data);
           }
         } catch (_) {
           if (current !== generation) return;
@@ -249,6 +292,10 @@ function initPages() {
     }
   });
   clear.addEventListener('click', logout);
+  refresh.addEventListener('click', () => {
+    resetView();
+    void restoreSession();
+  });
   window.addEventListener('storage', event => {
     if ((event.key === storageKey || event.key === null) && session && storedSession() !== session) {
       session = undefined;
