@@ -61,6 +61,11 @@ h3{font-size:14px;line-height:1.5;font-weight:600;overflow-wrap:anywhere}
 .next time{color:#d6dce8}
 .next svg,.stage svg{width:15px;height:15px}
 .next .chev{margin-left:auto;color:#8d98a9}
+summary.has-balance{padding-block:9px}
+.balance{display:flex;align-items:center;gap:4px 7px;flex-wrap:wrap;margin-top:3px;color:var(--sub);font-size:12px}
+.balance strong{font-size:18px;line-height:24px;margin-left:auto;color:#91c6ff;overflow-wrap:anywhere}
+.balance small{padding:1px 5px;border-radius:5px;background:#302414;color:var(--amber);font-size:11px}
+.has-balance .next{margin-top:4px}
 details[open]>summary .chev{transform:rotate(180deg)}
 .completed{margin-top:16px;background:transparent;padding:0 8px}
 .completed>summary{display:flex;align-items:center;justify-content:space-between;color:var(--sub);font-size:13px;font-weight:600;margin:0 -8px}
@@ -127,6 +132,15 @@ progress::-webkit-progress-value{background:var(--accent)}
 .monthly select{font-size:16px;padding:2px}
 .monthly select:focus-visible{outline:2px solid var(--blue)}
 .monthly .amounts{display:grid;gap:5px;padding-top:5px}
+.info>.monthly:first-child{margin:0 0 12px}
+.sites{display:grid;gap:8px;padding:5px 0}
+.sites h4,.sites p{margin:0;color:var(--sub);font-size:12px;font-weight:500}
+.sites>div{display:flex;justify-content:space-between;align-items:baseline;gap:8px;font-size:13px}
+.sites span{overflow-wrap:anywhere;min-width:0}
+.sites b{color:#cbe3ff;white-space:nowrap}
+.monthly .deductions{justify-content:space-between;padding:0 10px;font-size:12px;color:#b7c6da;background:transparent;border-color:#243958}
+.deductions svg{width:15px;height:15px}
+.deductions[aria-expanded=true] svg{transform:rotate(180deg)}
 .monthly .amounts>div{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;overflow-wrap:anywhere}
 .monthly .partial span{color:var(--amber);font-weight:600}
 .monthly .amounts:not(.shopping) div:nth-last-child(2):nth-child(4),.amounts.shopping>div:last-child{padding-top:6px;border-top:1px solid #243958}

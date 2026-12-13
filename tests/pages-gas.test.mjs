@@ -72,7 +72,9 @@ test('Pages GAS authorizes one-time Google codes and expires, renews, and revoke
       if (id !== 'synthetic-id') {
         shoppingReads.push([id,...options.ranges]);
         return {valueRanges:[{values:[totalsHeader,['2025-04',900,30,10,20,840]]},
-          {values:[reportHeader,[999,'メール確認分']]}]};
+          {values:[reportHeader,[999,'メール確認分']]},
+          {values:[['対象月','ショップ'],['2025-04','架空店'],['2025-04','架空店']]},
+          {values:[['差引後の集計額（円）'],[321],[519]]}]};
       }
       reads++;
       assert.equal(id, 'synthetic-id');
@@ -140,7 +142,7 @@ test('Pages GAS authorizes one-time Google codes and expires, renews, and revoke
   exchanged = false;
   verified = true;
   const html = post({...read, shoppingId:'ignored-client-id',ranges:['A1:Z']});
-  assert.deepEqual(shoppingReads,[['synthetic-shop',"'月別集計'!B6:G","'月別集計'!I6:J"]]);
+  assert.deepEqual(shoppingReads,[['synthetic-shop',"'月別集計'!B6:G","'月別集計'!I6:J","'注文明細'!C6:D","'注文明細'!I6:I"]]);
   assert.ok(!html.includes('synthetic-shop'));
   assert.ok(html.includes('\\u003cscript>'));
   const tasks = result(html).data.tasks;
@@ -155,6 +157,7 @@ test('Pages GAS authorizes one-time Google codes and expires, renews, and revoke
   assert.equal(tasks[2].links[0].url, 'https://event.example.test/info');
   assert.equal(tasks[1].monthly.at(-1).total,0);
   assert.equal(tasks[1].monthly.find(m=>m.month === '2025-04').total,840);
+  assert.deepEqual(tasks[1].monthly.find(m=>m.month === '2025-04').sites,[{name:'架空店',total:840}]);
   assert.equal(tasks[0].title, '架空 <script>');
   assert.equal(tasks[0].nextAt, '2026-12-15T18:00:00+09:00');
   assert.equal(tasks[0].checkedAt, '2026-12-11T10:00:00+09:00');
@@ -293,6 +296,24 @@ test('Private monthly results distinguish absent, partial, zero and duplicate cl
   const existing = {title:'例', monthly:[]};
   ctx.attachMonthlyResults_([existing],rows,now);
   assert.deepEqual(existing.monthly,[]);
+});
+
+test('Group net by shop and month, suppress incomplete or mismatched breakdowns', () => {
+  const ctx = vm.createContext({});
+  vm.runInContext(readFileSync(new URL('../gas-pages/Read.gs', import.meta.url), 'utf8'), ctx);
+  const months = new Map([
+    ['2025-01',{gross:1800,total:1200}], ['2025-02',{gross:100,total:0}],
+    ['2025-03',{gross:100,total:100}], ['2025-04',{gross:150,total:150}],
+    ['2025-05',{total:1200}], ['2025-06',{gross:100,total:100}]
+  ]);
+  ctx.attachShopTotals_(months,[['対象月','ショップ'],['2025-01','例A'],['2025-01','例B'],
+    ['2025-01','例A'],['2025-01','例B'],['2025-02','例A'],['2025-03','例C'],
+    ['2025-04','例D'],['2025-04',''],['2025-05','例A'],['2025-06','例E'],['2025-06','例F']],
+    [['差引後の集計額（円）'],[400],[500],[400],[-100],[0],[99],[150],[0],[1200],[100],[]]);
+  assert.deepEqual(JSON.parse(JSON.stringify(months.get('2025-01').sites)),[{name:'例A',total:800},{name:'例B',total:400}]);
+  assert.equal(months.get('2025-02').sites[0].total,0);
+  for (const month of ['2025-03','2025-04','2025-05','2025-06']) assert.equal(months.get(month).sites,undefined);
+  assert.equal(months.get('2025-03').total,100);
 });
 
 test('Monthly deductions use verified aggregates only and preserve reports on errors', () => {

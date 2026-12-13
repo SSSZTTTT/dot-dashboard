@@ -319,11 +319,19 @@ function attachMonthlyResults_(tasks, rows, now = Date.now(), shoppingId = '') {
   if (!results.has(last)) results.set(last, {month:last});
   if (/^[\w-]{10,}$/.test(shoppingId)) {
     try {
-      const {valueRanges} = Sheets.Spreadsheets.Values.batchGet(shoppingId, {
-        ranges: ["'月別集計'!B6:G", "'月別集計'!I6:J"],
+      const read = ranges => Sheets.Spreadsheets.Values.batchGet(shoppingId, {
+        ranges,
         majorDimension: 'ROWS', valueRenderOption: 'UNFORMATTED_VALUE'
-      });
-      const purchases = shoppingMonths_(valueRanges[0].values, valueRanges[1].values, first.slice(0,7));
+      }).valueRanges;
+      const totals = ["'月別集計'!B6:G", "'月別集計'!I6:J"];
+      let ranges;
+      try {
+        ranges = read([...totals, "'注文明細'!C6:D", "'注文明細'!I6:I"]);
+      } catch (_) {
+        ranges = read(totals);
+      }
+      const purchases = shoppingMonths_(ranges[0].values, ranges[1].values, first.slice(0,7));
+      attachShopTotals_(purchases, ranges[2]?.values, ranges[3]?.values);
       for (const [month, entry] of purchases) {
         if (entry.gross !== undefined || !Number.isSafeInteger(results.get(month)?.total)) {
           results.set(month, entry);
@@ -334,6 +342,35 @@ function attachMonthlyResults_(tasks, rows, now = Date.now(), shoppingId = '') {
     }
   }
   matches[0].monthly = [...results.values()].sort((a,b) => b.month.localeCompare(a.month));
+}
+
+// Never return individual payments. Reconcile each month's shop totals with its summary.
+function attachShopTotals_(months, shops, net) {
+  if (shops?.[0]?.[0] !== '対象月' || shops[0][1] !== 'ショップ' || net?.[0]?.[0] !== '差引後の集計額（円）') return;
+  const grouped = new Map();
+  for (let i = 1; i < shops.length; i++) {
+    const [month, raw] = shops[i];
+    if (months.get(month)?.gross === undefined || grouped.get(month) === null) continue;
+    const name = typeof raw === 'string' ? raw.trim() : '';
+    const amount = net[i]?.[0];
+    if (!name || name.length > 60 || /[<>\r\n@]|^=/.test(name) || taskText_(name) !== name ||
+        !Number.isSafeInteger(amount)) {
+      grouped.set(month, null);
+      continue;
+    }
+    if (!grouped.has(month)) grouped.set(month, new Map());
+    const totals = grouped.get(month);
+    totals.set(name, (totals.get(name) || 0) + amount);
+  }
+  for (const [month, totals] of grouped) {
+    if (!totals) continue;
+    const entry = months.get(month);
+    const sites = Array.from(totals, ([name, total]) => ({name, total}));
+    if (sites.every(site => Number.isSafeInteger(site.total)) &&
+        sites.reduce((sum, site) => sum + site.total, 0) === entry.total) {
+      entry.sites = sites.sort((a,b) => b.total - a.total);
+    }
+  }
 }
 
 // Only the summary's own amounts are shown. Never derive a missing deduction or total.

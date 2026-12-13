@@ -297,6 +297,13 @@ function card(row) {
   const info = element('div');
   info.className = 'info';
   summary.append(line);
+  if (Array.isArray(row.monthly)) {
+    const balance = element('div');
+    balance.className = 'balance';
+    summary.classList.add('has-balance');
+    summary.append(balance);
+    info.append(monthlyPanel(row.monthly, balance));
+  }
   if (finished) {
     status.textContent = '完了';
     status.dataset.tone = 'done';
@@ -337,16 +344,16 @@ function appendRelated(info, row) {
     anchor.append(arrow);
     links.append(anchor);
   }
-  if (Array.isArray(row.monthly)) info.append(monthlyPanel(row.monthly));
   if (!links.childElementCount) return;
   links.prepend(element('h4', '関連リンク'));
   info.append(links);
 }
-function monthlyPanel(months) {
+function monthlyPanel(months, balance) {
   const panel = element('section');
   panel.className = 'monthly';
   panel.setAttribute('aria-label', '月別集計');
   if (!months.length) {
+    balance.append(element('span', '月別集計'), element('strong', '未集計'));
     const unavailable = element('div', '未集計（集計を取得できませんでした）');
     unavailable.className = 'amounts';
     panel.append(unavailable);
@@ -390,7 +397,17 @@ function monthlyPanel(months) {
   output.className = 'amounts';
   output.setAttribute('aria-live','polite');
   output.setAttribute('aria-atomic','true');
-  panel.append(controls, picker, output);
+  const sites = element('div');
+  sites.className = 'sites';
+  sites.setAttribute('aria-live', 'polite');
+  const deductions = button('差引の内訳');
+  deductions.className = 'deductions';
+  deductions.prepend(element('span', '差引の内訳'));
+  deductions.addEventListener('click', () => {
+    output.hidden = !output.hidden;
+    deductions.setAttribute('aria-expanded', String(!output.hidden));
+  });
+  panel.append(controls, picker, sites, deductions, output);
   const yen = value => value.toLocaleString('ja-JP') + '円';
   function line(name, value, tag = 'b') {
     const item = element('div');
@@ -416,13 +433,39 @@ function monthlyPanel(months) {
     }
     month.value = key;
     const entry = entries.get(key);
+    const known = Number.isSafeInteger(entry?.total);
+    balance.replaceChildren(element('span', title.textContent));
+    if (entry?.interim || entry?.partial || entry?.reported) {
+      balance.append(element('small', entry.interim ? '月途中' : entry.partial ? '確認できた分' : '当時の報告額'));
+    }
+    const amount = element('strong', known ? yen(entry.total) : '未集計');
+    if (Number.isSafeInteger(entry?.gross)) amount.setAttribute('aria-label', '差引後合計 ' + amount.textContent);
+    balance.append(amount);
+    sites.replaceChildren();
+    sites.hidden = true;
+    deductions.hidden = true;
+    deductions.setAttribute('aria-expanded', 'false');
+    output.hidden = false;
     output.replaceChildren();
     output.classList.remove('shopping');
-    if (!Number.isSafeInteger(entry?.total)) {
+    if (!known) {
       line('合計', '未集計', 'strong');
       return;
     }
     if ([entry.gross, entry.points, entry.vouchers, entry.refunds].every(Number.isSafeInteger)) {
+      sites.hidden = false;
+      if (entry.sites?.length) {
+        sites.append(element('h4', 'サイト別合計'));
+        for (const site of entry.sites) {
+          const item = element('div');
+          item.append(element('span', site.name), element('b', yen(site.total)));
+          sites.append(item);
+        }
+        deductions.hidden = false;
+        output.hidden = true;
+      } else {
+        sites.append(element('p', 'サイト別の内訳はありません'));
+      }
       output.classList.add('shopping');
       line('差引前合計', yen(entry.gross));
       for (const [name, amount] of [['利用ポイント', entry.points], ['商品券等', entry.vouchers], ['返金', entry.refunds]]) {
