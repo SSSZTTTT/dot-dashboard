@@ -139,10 +139,20 @@ def check_highlights(page):
         page.evaluate(render,[fixture,step])
         assert changes.count() == 0 and group.count() == 0
     page.evaluate(render,[fixture,3])
+    assert changes.locator('.recent-read').is_hidden()
+    changes.locator('summary').click()
+    assert changes.locator('.recent-read').is_visible()
+    assert changes.evaluate("""section => {
+        const box = name => section.querySelector(name).getBoundingClientRect();
+        const list = box('.recent-entries'), button = box('.recent-read');
+        return Math.abs(list.width - box('summary').width) < 1 &&
+               Math.abs(list.right - button.right) < 1 && button.top >= list.bottom &&
+               list.width >= section.clientWidth - 22 && button.height >= 44;
+    }""")
     assert changes.locator('b').inner_text() == '配送が進行・金額変更・リンク追加'
     assert '架空' not in page.evaluate('localStorage.getItem(comparisonKey)')
     assert page.evaluate('document.documentElement.scrollWidth === innerWidth')
-    changes.locator('button').click()
+    changes.locator('.recent-entries button').click()
     assert page.locator('#tasks > ul details[open] h3').inner_text() == '架空の比較対象'
     page.evaluate(render,[fixture,4])
     assert changes.count() == 1
