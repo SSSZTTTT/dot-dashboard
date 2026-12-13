@@ -37,6 +37,8 @@ def check_related(page):
         task.monthly = [{month:'2027-02'},{month:'2027-01',total:1200,google:600,apple:600,
             games:[{name:'作品甲',total:700},{name:'作品乙',total:500}]},
             {month:'2026-12',total:3000,google:2000,apple:1000},{month:'2026-11'}];
+        data.tasks[2].monthly = [{month:'2027-01',total:0},{month:'2026-11',total:450,partial:true}];
+        data.tasks[3].monthly = [{month:'2027-01'}];
         showDashboard(data);
     }""", fixture)
     cards = page.locator('#tasks > ul > li')
@@ -52,16 +54,53 @@ def check_related(page):
     year = card.get_by_label('集計年')
     month = card.get_by_label('集計月')
     amounts = card.locator('.amounts')
+    previous = card.get_by_role('button', name='前月')
+    following = card.get_by_role('button', name='翌月')
+    toggle = card.get_by_role('button', name='年月を選択')
+    assert year.is_hidden() and month.is_hidden()
+    assert toggle.inner_text() == '2027年1月'
+    assert previous.bounding_box()['width'] >= 44 and following.bounding_box()['height'] >= 44
+    previous.click()
+    assert toggle.inner_text() == '2026年12月'
+    assert amounts.locator('strong').inner_text() == '3,000円'
+    following.click()
+    following.click()
+    assert following.is_disabled() and '未集計' in amounts.inner_text()
+    previous.click()
+    toggle.click()
+    assert year.is_visible() and month.is_visible()
     assert month.input_value() == '2027-01'
     assert amounts.locator('strong,b').all_text_contents() == ['1,200円','700円','500円','600円','600円']
     assert page.evaluate('document.documentElement.scrollWidth === innerWidth')
     year.select_option('2026')
+    month.select_option('2026-12')
     assert month.input_value() == '2026-12'
     assert amounts.locator('strong,b').all_text_contents() == ['3,000円','2,000円','1,000円']
     month.select_option('2026-11')
+    assert previous.is_disabled()
     assert '未集計' in amounts.inner_text() and '円' not in amounts.inner_text()
     year.select_option('2027')
+    month.select_option('2027-01')
+    card.locator('.month-picker button').click()
+    assert year.is_hidden()
     assert amounts.locator('strong').inner_text() == '1,200円'
+    shop = cards.nth(2)
+    shop.locator('summary').click()
+    assert shop.locator('.related').count() == 0
+    assert shop.locator('.amounts strong').inner_text() == '0円'
+    assert shop.locator('.amounts b').count() == 0
+    shop.get_by_role('button', name='前月').click()
+    assert '未集計' in shop.locator('.amounts').inner_text()
+    assert shop.get_by_role('button', name='年月を選択').inner_text() == '2026年12月'
+    shop.get_by_role('button', name='前月').click()
+    assert '確認できた分' in shop.locator('.amounts').inner_text()
+    assert shop.locator('.amounts strong').inner_text() == '450円'
+    assert shop.get_by_role('button', name='前月').is_disabled()
+    assert toggle.inner_text() == '2027年1月'
+    empty = cards.nth(3)
+    empty.locator('summary').click()
+    assert empty.locator('.month-nav button:disabled').count() == 2
+    assert '未集計' in empty.locator('.amounts').inner_text()
     page.evaluate("""data => {
         data.tasks[1].monthly = [];
         data.tasks[1].links = [{label:'集計表',url:'https://sample.example.test/one'}];

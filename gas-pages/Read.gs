@@ -294,6 +294,31 @@ function monthSummary_(month, row, titles, header) {
   return summary;
 }
 
+// One private, fixed table. Blanks and duplicate periods never imply a confirmed zero.
+function attachMonthlyResults_(tasks, rows, now = Date.now()) {
+  if (rows?.[0]?.[0] !== 'タスク名' || rows[1]?.[0] !== '対象月' ||
+      rows[1]?.[1] !== '報告額（円）' || rows[1]?.[2] !== '集計状態') return;
+  const matches = tasks.filter(t => t.title === rows[0][1]);
+  if (matches.length !== 1 || matches[0].monthly) return;
+  const first = new Date(now + 9 * 3600000).toISOString().slice(0,7) + '-01T00:00:00Z';
+  const last = new Date(Date.parse(first) - 86400000).toISOString().slice(0,7);
+  const results = new Map();
+  for (const [period, raw, state] of rows.slice(2)) {
+    const month = String(period ?? '').trim();
+    if (!/^20\d\d-(0[1-9]|1[0-2])$/.test(month) || month > last) continue;
+    const amount = String(raw ?? '').trim();
+    const total = /^-?(?:\d+|\d{1,3}(?:,\d{3})+)$/.test(amount) ? Number(amount.replace(/,/g,'')) : NaN;
+    const entry = {month};
+    if (!results.has(month) && Number.isSafeInteger(total) && ['確定','確認できた分'].includes(state)) {
+      entry.total = total;
+      if (state === '確認できた分') entry.partial = true;
+    }
+    results.set(month, entry);
+  }
+  if (!results.has(last)) results.set(last, {month:last});
+  matches[0].monthly = [...results.values()].sort((a,b) => b.month.localeCompare(a.month));
+}
+
 function readDashboard_({sheetId, ranges}) {
   const expected = [['状態'], ['タスク名', '実行時刻・頻度', '次回実行予定（JST）', '最終起動記録（JST）'],
     ['直近実行結果'], ['結果確認日時（JST）']];
@@ -302,8 +327,9 @@ function readDashboard_({sheetId, ranges}) {
   });
   const progressRanges = ["'進捗記録'!A4:H", "'段階設定'!A4:F"];
   const cardRanges = [...progressRanges, "'カード設定'!A4:B"];
+  const linkRanges = [...cardRanges, "'関連リンク'!A4:E"];
   let result;
-  for (const extra of [[...cardRanges, "'関連リンク'!A4:E"], cardRanges, progressRanges, ["'進捗記録'!A4:G"]]) {
+  for (const extra of [[...linkRanges, "'月次結果'!A3:C"], linkRanges, cardRanges, progressRanges, ["'進捗記録'!A4:G"]]) {
     try {
       result = fetchRows(extra);
       break;
@@ -311,7 +337,7 @@ function readDashboard_({sheetId, ranges}) {
       // Legacy sheets may not have every optional tab.
     }
   }
-  if (![2, 3, 4, 5].includes(result?.valueRanges?.length - expected.length)) throw new Error('Unexpected response');
+  if (![2, 3, 4, 5, 6].includes(result?.valueRanges?.length - expected.length)) throw new Error('Unexpected response');
   const meta = result.valueRanges[expected.length].values;
   const reflectedAt = taskTime_(String(meta?.[0]?.[0] || '').split(' 時点')[0]);
   const count = /^稼働中\s*(\d+)件/.exec(meta?.[1]?.[0] || '');
@@ -347,6 +373,7 @@ function readDashboard_({sheetId, ranges}) {
   completed.sort((a, b) => b.progress.completedAt.localeCompare(a.progress.completedAt));
   attachCardOrder_([...tasks, ...completed], result.valueRanges[expected.length + 3]?.values);
   attachLinks_([...tasks, ...completed], result.valueRanges[expected.length + 4]?.values);
+  attachMonthlyResults_(tasks, result.valueRanges[expected.length + 5]?.values);
   tasks.sort((a, b) => Number(b.review) - Number(a.review) ||
     (Date.parse(a.nextAt) || Infinity) - (Date.parse(b.nextAt) || Infinity));
   return {tasks, completed, reflectedAt, fetchedAt: new Date().toISOString(), progressComplete};
