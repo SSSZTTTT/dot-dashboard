@@ -143,6 +143,37 @@ def check_related(page):
     card.locator('summary').click()
     assert '未集計' in amounts.inner_text()
     assert links.first.is_visible()
+    page.evaluate("""data => {
+        window.origClock = Date.now;
+        Date.now = () => Date.parse('2027-01-31T14:59:00Z');
+        data.tasks[1].billingCheckedAt = '2027-01-31T19:00:00+09:00';
+        data.tasks[1].monthly = [{month:'2027-01',total:0,interim:true,google:0,apple:0},
+                                 {month:'2026-12',total:3000}];
+        showDashboard(data);
+    }""", fixture)
+    front = card.locator('.balance')
+    assert front.is_visible() and '今月（1月）' in front.inner_text()
+    assert '月途中' in front.inner_text() and '01/31 19:00 JST' in front.inner_text()
+    assert front.locator('strong').inner_text() == '0円'
+    card.locator('summary').click()
+    card.get_by_role('button', name='前月').click()
+    assert '3,000円' in amounts.inner_text()
+    assert front.locator('strong').inner_text() == '0円'
+    card.locator('summary').click()
+    page.evaluate("""() => {
+        Date.now = () => Date.parse('2027-01-31T15:00:00Z');
+        document.dispatchEvent(new Event('visibilitychange'));
+    }""")
+    assert '今月（2月）' in front.inner_text() and '今月は未確認' in front.inner_text()
+    assert '円' not in front.inner_text()
+    page.evaluate("""data => {
+        Date.now = window.origClock;
+        delete window.origClock;
+        data.tasks[1].billingCheckedAt = '';
+        data.tasks[1].monthly = [{month:'2026-12',total:3000}];
+        showDashboard(data);
+    }""", fixture)
+    assert front.locator('strong').inner_text() == '今月は未確認'
     assert page.evaluate('document.documentElement.scrollWidth === innerWidth')
     page.evaluate('data => showDashboard(data)', fixture)
 

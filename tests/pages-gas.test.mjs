@@ -245,10 +245,12 @@ test('Private links remain available across verified months, missing periods and
     ['例','重複','https://sample.example.test/a',30],
     ['例','危険','javascript:void(0)'], ['例','無効','http://sample.example.test'],
     ['例','認証','https://name@host'], ['停止','除外','https://example.test/']];
+  let checkedAt;
   function run(state='ok') {
     const row = {title:'例', lastRunAt:'2027-01-02T03:00:00+09:00', state};
     const other = {title:'他'};
     ctx.attachLinks_([row,other],config);
+    checkedAt = row.billingCheckedAt;
     assert.equal(other.links,undefined);
     assert.deepEqual(Array.from(row.links,l => l.label), ['表','案内']);
     return JSON.parse(JSON.stringify(row.monthly));
@@ -272,8 +274,24 @@ test('Private links remain available across verified months, missing periods and
   verified = '最終確認：2026-12-31';
   assert.equal(run()[1].total,undefined);
   assert.equal(run()[2].total,600);
+  assert.equal(checkedAt,'');
+  verified = '最終確認：2027-01-01 00:00';
+  assert.equal(run()[0].total,0);
+  assert.equal(checkedAt,'2027-01-01T00:00:00+09:00');
+  assert.equal(run()[0].interim,true);
+  assert.equal(run()[1].total,400);
+  history[2].splice(1,7,10,0,10,0,15,15,25);
+  assert.equal(run()[0].total,25);
+  history.push(history[2]);
+  assert.equal(run()[0].total,undefined);
+  history.pop();
+  for (verified of ['最終確認：2026-12-31 23:59','最終確認：2027-01-03 09:01',
+                    '最終確認：2027-01-02 24:00','最終確認：2027-01-02','']) {
+    assert.equal(run()[0].total,undefined);
+  }
   fail = true;
   assert.deepEqual(run(),[]);
+  assert.equal(checkedAt,'');
 });
 
 test('Private monthly results distinguish absent, partial, zero and duplicate closed months', () => {

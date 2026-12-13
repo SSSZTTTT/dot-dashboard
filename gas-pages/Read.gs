@@ -244,20 +244,25 @@ function attachLinks_(tasks, rows) {
   const id = /^https:\/\/docs\.google\.com\/spreadsheets\/d\/([\w-]{10,})\/edit#gid=\d+$/.exec(url)?.[1];
   if (!id) return;
   task.monthly = [];
+  task.billingCheckedAt = '';
   try {
     const result = Sheets.Spreadsheets.Values.batchGet(id, {
       ranges: ["'月別集計'!A3", "'月別集計'!C4", "'月別集計'!A6:H7", "'月別集計'!A9:H"],
       majorDimension: 'ROWS', valueRenderOption: 'UNFORMATTED_VALUE', dateTimeRenderOption: 'SERIAL_NUMBER'
     });
     const [period, check, headings, history] = result.valueRanges;
-    const today = new Date(Date.now() + 9 * 3600000).toISOString().slice(0,10);
-    const verified = /^最終確認：(\d{4}-\d\d-\d\d)$/.exec(check.values?.[0]?.[0])?.[1];
+    const now = Date.now();
+    const today = new Date(now + 9 * 3600000).toISOString().slice(0,10);
+    const stamp = /^最終確認：(\d{4}-\d\d-\d\d)(?: (\d\d:\d\d))?$/.exec(check.values?.[0]?.[0]);
+    const checkedAt = stamp && taskTime_(stamp[1] + ' ' + (stamp[2] || '00:00'));
+    const verified = checkedAt && Date.parse(checkedAt) <= now && stamp[1];
+    // Only a timestamp records a successful check of both sources for the open month.
+    if (verified && stamp[2]) task.billingCheckedAt = checkedAt;
     const coverage = /確認できたのは(\d{4})年(\d{1,2})月以降/.exec(period.values?.[0]?.[0]);
     const start = coverage && coverage[1] + '-' + coverage[2].padStart(2,'0');
     const [titles, header] = headings.values;
     if (header[0] !== '年月' || header[7]?.replace(/\s/g,'') !== '全体合計') return;
-    const ready = verified && verified <= today && taskTime_(verified + ' 00:00') &&
-      start && taskTime_(start + '-01 00:00') && task.state === 'ok' && task.lastRunAt;
+    const ready = verified && start && taskTime_(start + '-01 00:00');
     const months = new Map();
     for (const row of history.values || []) {
       const serial = row[0];
@@ -266,9 +271,13 @@ function attachLinks_(tasks, rows) {
       const month = date.slice(0,7);
       if (date.slice(8,10) !== '01' || month > today.slice(0,7)) continue;
       // Never add duplicate rows together or infer a zero from an empty or unverified month.
-      const valid = ready && !months.has(month) && month >= start &&
-        month < verified.slice(0,7) && month < task.lastRunAt.slice(0,7);
-      months.set(month, valid ? monthSummary_(month, row, titles, header) : {month});
+      const current = month === today.slice(0,7);
+      const valid = ready && !months.has(month) && month >= start && (current
+        ? task.billingCheckedAt.startsWith(month)
+        : task.state === 'ok' && task.lastRunAt && month < verified.slice(0,7) && month < task.lastRunAt.slice(0,7));
+      const entry = valid ? monthSummary_(month, row, titles, header) : {month};
+      if (current && entry.total !== undefined) entry.interim = true;
+      months.set(month, entry);
     }
     task.monthly = [...months.values()].sort((a,b) => b.month.localeCompare(a.month));
   } catch (_) {
