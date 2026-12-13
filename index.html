@@ -31,6 +31,26 @@ h1{font-size:clamp(16px,4.6vw,21px);letter-spacing:-.04em;gap:8px;line-height:1.
 .controls{gap:6px}
 #clear,#refresh{display:grid;place-items:center;width:42px;border-radius:12px;color:var(--sub);border:1px solid var(--line)}
 #refresh{background:#102345;border-color:#1b407a;color:#83bcff}
+#managePins{display:grid;place-items:center;width:42px;border-radius:12px;color:#9dcbff;border:1px solid #284263}
+#pinMessage{color:#a8d3ff;font-size:13px;margin:10px 0 0}
+#pinMessage:empty{display:none}
+#pinDialog{color:var(--text);background:#101721;border:1px solid #2a4469;border-radius:16px;width:min(420px,calc(100% - 22px));padding:14px;max-height:85dvh}
+#pinDialog::backdrop{background:#01040cca}
+#pinDialog h2{font-size:17px}
+#pinDialog p{font-size:12px;color:var(--sub);margin-top:5px}
+#pinRows{max-height:50dvh;overflow:auto;overscroll-behavior:contain;margin:10px -6px}
+.pin-row{display:flex;align-items:center;gap:2px;padding:5px 0;border-top:1px solid #27344a}
+.pin-row span:nth-child(2){flex:1;min-width:0;overflow-wrap:anywhere;font-size:13px}
+.grip{display:grid;place-items:center;touch-action:none;width:30px;height:44px;cursor:grab;color:var(--sub);font-size:20px;user-select:none}
+.pin-row.moving{opacity:.6}
+.pin-row.drop{background:#18335b}
+#pinDialog button{min-height:44px;min-width:44px;padding:0 9px;color:#aad0ff;border-radius:9px;background:#172943}
+#pinDialog button:disabled{opacity:.36}
+.pin-row button{font-size:18px}
+.pin-actions{display:flex;align-items:center;justify-content:flex-end;gap:8px}
+#pinDialog #saveOrder{background:#1b64d5;color:#fff}
+#pinProgress{margin-right:auto;font-size:12px}
+@media(max-width:400px){.toolbar h1{font-size:14px;letter-spacing:-.06em}.toolbar .controls{gap:3px}.brand{display:none}}
 svg{width:18px;height:18px;flex-shrink:0;fill:none;stroke:currentColor;stroke-width:1.85;stroke-linecap:round;stroke-linejoin:round}
 #login{background:#1664df;padding:8px 20px;border-radius:10px;color:white;font-weight:650;margin-top:16px}
 #message{font-size:13px;color:var(--sub);margin-top:14px}
@@ -206,6 +226,7 @@ summary>.memo-line b{flex:1 1 86px;min-width:0;white-space:nowrap;overflow:hidde
     <div class="toolbar">
       <h1><span class="brand" aria-hidden="true"><i></i><i></i><i></i><i></i></span>Dot ダッシュボード</h1>
       <div class="controls">
+        <button id="managePins" aria-label="ピン管理" title="ピン管理" aria-haspopup="dialog" hidden></button>
         <button id="refresh" aria-label="最新の情報に更新" title="最新の情報に更新" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2 6M20 5v6h-6"/></svg></button>
         <button id="clear" aria-label="ログアウト" title="ログアウト" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 4H4v16h6M10 12h11m-5-5 5 5-5 5"/></svg></button>
       </div>
@@ -214,6 +235,18 @@ summary>.memo-line b{flex:1 1 86px;min-width:0;white-space:nowrap;overflow:hidde
     <button id="login" type="button" hidden>Google でログイン</button>
   </header>
   <div id="dashboard" hidden>
+    <p id="pinMessage" role="status"></p>
+    <dialog id="pinDialog" aria-labelledby="pinHeading">
+      <h2 id="pinHeading">ピン管理</h2>
+      <p>左のつまみをドラッグするか、上下ボタンで並べ替えます。保存すると他の端末でも更新時に反映されます。</p>
+      <div id="pinRows"></div>
+      <button type="button" id="importPins" hidden>この端末のピンを取り込む</button>
+      <div class="pin-actions">
+        <span id="pinProgress" role="status"></span>
+        <button id="cancelPins" type="button">キャンセル</button>
+        <button id="saveOrder" type="button">保存</button>
+      </div>
+    </dialog>
     <p id="notice" role="alert" hidden>一部の進捗を表示できません。進捗記録の入力を確認してください。</p>
     <nav aria-label="絞り込み" id="filters"></nav>
     <div id="tasks"></div>
@@ -351,6 +384,7 @@ function loadGoogle() {
   });
 }
 function resetView() {
+  clearPinView();
   cardSizes?.disconnect();
   clearTimeout(expiryTimer);
   dashboard.hidden = true;
@@ -858,9 +892,175 @@ function readPins() {
   }
 }
 let pins = readPins();
+const managePins = document.getElementById('managePins');
+const pinDialog = document.getElementById('pinDialog');
+const pinRows = document.getElementById('pinRows');
+const pinMessage = document.getElementById('pinMessage');
+const saveOrder = document.getElementById('saveOrder');
+const importPins = document.getElementById('importPins');
+managePins.append(icon('pushpin'));
+let syncPins;
+let draft = [];
+
+function clearPinView() {
+  syncPins = undefined;
+  pins = new Set();
+  draft = [];
+  managePins.hidden = true;
+  pinMessage.textContent = '';
+  document.getElementById('pinProgress').textContent = '';
+  for (const button of pinDialog.querySelectorAll('button')) button.disabled = false;
+  pinDialog.close();
+  pinRows.replaceChildren();
+}
+function initPinView(data) {
+  clearPinView();
+  pins = new Set();
+  if (data.pins === undefined) { pins = readPins(); return; }
+  const names = new Map(data.tasks.filter(t => validSession(t.key)).map(t => [t.key,t.title]));
+  const state = data.pins;
+  if (!state || !Number.isSafeInteger(state.version) || !Array.isArray(state.keys)) {
+    syncPins = {blocked:true};
+    pinMessage.textContent = 'ピン設定を取得できませんでした。更新してください。';
+    return;
+  }
+  const previous = readPins();
+  const local = orderedCards(data.tasks).map(t=>t.key).filter(key=>previous.has(key));
+  syncPins = {names,version:state.version,local:state.version === 0 ? local : []};
+  pins = new Set(state.keys.filter(key=>names.has(key)));
+  managePins.hidden = false;
+  managePins.disabled = false;
+  if (syncPins.local.length) pinMessage.textContent = '以前のピンがあります。ピン管理から取り込めます。';
+}
+function pinBusy(busy) {
+  managePins.disabled = busy;
+  for (const button of document.querySelectorAll('#tasks .pin,#pinDialog button')) button.disabled = busy;
+}
+function showPinOrder(focusIndex) {
+  pinRows.replaceChildren();
+  importPins.hidden = !syncPins.local.length;
+  if (!draft.length) pinRows.append(element('p','ピン留めしたカードはありません。'));
+  function move(from,to) {
+    draft.splice(to,0,draft.splice(from,1)[0]);
+    showPinOrder(to);
+  }
+  draft.forEach((key,index) => {
+    const row = element('div');
+    row.className = 'pin-row';
+    row.tabIndex = -1;
+    const title = syncPins.names.get(key);
+    const handle = element('span','⠿');
+    handle.className = 'grip';
+    handle.setAttribute('aria-hidden','true');
+    row.append(handle,element('span',title));
+    function action(symbol,label,disabled,click) {
+      const button = element('button',symbol);
+      button.type = 'button';
+      button.setAttribute('aria-label',title + 'を' + label);
+      button.disabled = disabled;
+      button.addEventListener('click',click);
+      row.append(button);
+    }
+    action('↑','上へ', index === 0,()=>move(index,index-1));
+    action('↓','下へ', index === draft.length-1,()=>move(index,index+1));
+    action('×','解除',false,()=>{draft.splice(index,1);showPinOrder(Math.min(index,draft.length-1));});
+    let to;
+    handle.onpointerdown = event => {
+      if (event.button !== 0 || syncPins?.busy) return;
+      handle.setPointerCapture(event.pointerId);
+      to = index;
+      row.classList.add('moving');
+    };
+    handle.onpointermove = event => {
+      if (!handle.hasPointerCapture(event.pointerId)) return;
+      const target = document.elementFromPoint(event.clientX,event.clientY)?.closest('.pin-row');
+      if (!target) return;
+      to = Array.from(pinRows.children).indexOf(target);
+      for (const el of pinRows.children) el.classList.toggle('drop', el === target);
+    };
+    handle.onpointerup = event => {
+      if (handle.hasPointerCapture(event.pointerId) && to >= 0) move(index,to);
+    };
+    handle.onpointercancel = () => showPinOrder(index);
+    pinRows.append(row);
+  });
+  if (focusIndex >= 0) pinRows.children[focusIndex]?.focus();
+  saveOrder.disabled = JSON.stringify(draft) === JSON.stringify([...pins]);
+}
+function openPinDialog(addKey) {
+  draft = [...pins];
+  if (typeof addKey === 'string' && syncPins.names.has(addKey)) draft.push(addKey);
+  showPinOrder();
+  pinDialog.showModal();
+}
+managePins.addEventListener('click', () => openPinDialog());
+importPins.addEventListener('click', () => {
+  if (syncPins.version === 0) {
+    draft = [...new Set([...draft,...syncPins.local])];
+    showPinOrder();
+  }
+});
+document.getElementById('cancelPins').addEventListener('click',()=>pinDialog.close());
+pinDialog.addEventListener('cancel', event => { if (syncPins?.busy) event.preventDefault(); });
+saveOrder.addEventListener('click',()=>savePins(draft));
+
+async function savePins(keys) {
+  const state = syncPins;
+  if (!state || state.busy || state.blocked || !session) return;
+  if (keys.length > 50) {
+    pinDialog.close();
+    pinMessage.textContent = 'ピン留めは50件までです。';
+    return;
+  }
+  state.busy = true;
+  pinBusy(true);
+  pinMessage.textContent = 'ピンを保存中…';
+  const notice = document.getElementById('pinProgress');
+  notice.textContent = '保存中…';
+  try {
+    const result = await request('savePins',{token:session,version:state.version,keys});
+    if (syncPins !== state) return;
+    if (result?.code === 'AUTH_REQUIRED') {resetView(); void restoreSession(); return;}
+    if (!result?.ok && result?.code !== 'PIN_CONFLICT') throw Error();
+    const check = await request('readPins',{token:session});
+    if (syncPins !== state) return;
+    if (check?.code === 'AUTH_REQUIRED') {resetView(); void restoreSession(); return;}
+    if (!check?.ok || !Array.isArray(check.pins?.keys) || !Number.isSafeInteger(check.pins.version)) throw Error();
+    const remote = check.pins;
+    const confirmed = result.ok && result.version === remote.version && JSON.stringify(keys) === JSON.stringify(remote.keys);
+    state.version = remote.version;
+    state.local = [];
+    pins = new Set(remote.keys.filter(key=>state.names.has(key)));
+    if (remote.keys.length !== pins.size) state.blocked = true;
+    const list = document.querySelector('#tasks > ul');
+    if (list) arrangePins(list);
+    pinMessage.textContent = confirmed ? 'ピンを保存しました。' :
+      '別の端末で変更されました。最新の設定を読み込みました。確認してからもう一度操作してください。';
+    if (state.blocked) pinMessage.textContent = 'カードの構成が変わりました。更新してからピンを確認してください。';
+    if (confirmed) try { localStorage.removeItem(pinKey); } catch (_) {}
+  } catch (_) {
+    if (syncPins !== state) return;
+    state.blocked = true;
+    pinMessage.textContent = 'ピンの保存結果を確認できません。更新してからもう一度お試しください。';
+  } finally {
+    if (syncPins === state) {
+      notice.textContent = '';
+      pinDialog.close();
+      state.busy = false;
+      pinBusy(false);
+      if (state.blocked) {
+        managePins.disabled = true;
+        for (const button of document.querySelectorAll('#tasks .pin')) button.disabled = true;
+      }
+      if (state.blocked || pinMessage.textContent !== 'ピンを保存しました。') pinMessage.scrollIntoView({block:'nearest'});
+    }
+  }
+}
 function arrangePins(list) {
+  const rank = new Map([...pins].map((key,i) => [key,i]));
+  const priority = item => syncPins ? rank.get(item.cardKey) ?? Infinity : Number(!pins.has(item.cardKey));
   const sorted = [...list.children].sort((a,b) =>
-    Number(pins.has(b.cardKey)) - Number(pins.has(a.cardKey)) || a.baseIndex - b.baseIndex);
+    priority(a) - priority(b) || a.baseIndex - b.baseIndex);
   sorted.forEach((item,i) => {
     const button = item.querySelector('.pin');
     if (button) {
@@ -881,7 +1081,16 @@ function addPin(list, item, row) {
   button.type = 'button';
   button.setAttribute('aria-label', row.title + 'をピン留め');
   button.append(icon('pushpin'));
+  button.disabled = !!(syncPins?.busy || syncPins?.blocked);
   button.addEventListener('click', () => {
+    if (syncPins) {
+      if (syncPins.local?.length) { openPinDialog(row.key); return; }
+      const next = new Set(pins);
+      if (next.has(row.key)) next.delete(row.key);
+      else next.add(row.key);
+      void savePins([...next]);
+      return;
+    }
     if (pins.has(row.key)) pins.delete(row.key);
     else pins.add(row.key);
     try { localStorage.setItem(pinKey, JSON.stringify([...pins])); } catch (_) {}
@@ -891,7 +1100,7 @@ function addPin(list, item, row) {
   item.append(button);
 }
 window.addEventListener('storage', event => {
-  if (event.key !== pinKey && event.key !== null) return;
+  if (syncPins || (event.key !== pinKey && event.key !== null)) return;
   pins = readPins();
   const list = document.querySelector('#tasks > ul');
   if (list) arrangePins(list);
@@ -1030,6 +1239,7 @@ function setupHighlights(container, data, targets, changes) {
 function showDashboard(data) {
   if (!Array.isArray(data?.tasks) || !Number.isFinite(Date.parse(data.fetchedAt)) ||
       !Number.isFinite(Date.parse(data.reflectedAt))) throw new Error('Expected task list');
+  initPinView(data);
   const changes = recentChanges(data);
   const groups = [
     ['all', 'すべて', data.tasks],
