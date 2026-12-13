@@ -3,7 +3,8 @@ function sheetConfig_(properties) {
   const sheetId = (properties.getProperty('DOT_TASKS_SHEET_ID') || '').trim();
   if (!/^[\w-]{10,}$/.test(sheetId)) return null;
   const ranges = ['A6:A', 'C6:F', 'K6:K', 'M6:M', 'A2:A3'].map(part => "'タスク一覧'!" + part);
-  return {sheetId, ranges};
+  const shoppingId = (properties.getProperty('DOT_SHOPPING_SHEET_ID') || '').trim();
+  return {sheetId, ranges, shoppingId};
 }
 
 function taskTime_(raw) {
@@ -295,7 +296,7 @@ function monthSummary_(month, row, titles, header) {
 }
 
 // One private, fixed table. Blanks and duplicate periods never imply a confirmed zero.
-function attachMonthlyResults_(tasks, rows, now = Date.now()) {
+function attachMonthlyResults_(tasks, rows, now = Date.now(), shoppingId = '') {
   if (rows?.[0]?.[0] !== 'タスク名' || rows[1]?.[0] !== '対象月' ||
       rows[1]?.[1] !== '報告額（円）' || rows[1]?.[2] !== '集計状態') return;
   const matches = tasks.filter(t => t.title === rows[0][1]);
@@ -316,10 +317,56 @@ function attachMonthlyResults_(tasks, rows, now = Date.now()) {
     results.set(month, entry);
   }
   if (!results.has(last)) results.set(last, {month:last});
+  if (/^[\w-]{10,}$/.test(shoppingId)) {
+    try {
+      const {valueRanges} = Sheets.Spreadsheets.Values.batchGet(shoppingId, {
+        ranges: ["'月別集計'!B6:G", "'月別集計'!I6:J"],
+        majorDimension: 'ROWS', valueRenderOption: 'UNFORMATTED_VALUE'
+      });
+      const purchases = shoppingMonths_(valueRanges[0].values, valueRanges[1].values, first.slice(0,7));
+      for (const [month, entry] of purchases) {
+        if (entry.gross !== undefined || !Number.isSafeInteger(results.get(month)?.total)) {
+          results.set(month, entry);
+        }
+      }
+    } catch (_) {
+      // Keep the original monthly reports when the optional summary is unavailable.
+    }
+  }
   matches[0].monthly = [...results.values()].sort((a,b) => b.month.localeCompare(a.month));
 }
 
-function readDashboard_({sheetId, ranges}) {
+// Only the summary's own amounts are shown. Never derive a missing deduction or total.
+function shoppingMonths_(amounts, reports, current) {
+  const months = new Map();
+  const schema = ['対象月','ポイント前合計（円）','利用ポイント（円）','商品券等（円）','返金（円）','差引後合計（円）'];
+  if (!schema.every((header,i) => amounts?.[0]?.[i] === header) ||
+      reports?.[0]?.[0] !== '当時の報告額（円）' || reports[0][1] !== '集計状態') return months;
+  const seen = new Set();
+  for (let i = 1; i < amounts.length; i++) {
+    const [month, gross, points, vouchers, refunds, total] = amounts[i];
+    if (!/^20\d\d-(0[1-9]|1[0-2])$/.test(month) || month > current) continue;
+    if (seen.has(month)) {
+      months.delete(month);
+      continue;
+    }
+    seen.add(month);
+    const [reported, state] = reports[i] || [];
+    if (!['確定','メール確認分','確認できた分','月途中','月途中の確認分'].includes(state)) continue;
+    const entry = {month};
+    if (month === current || state.startsWith('月途中')) entry.interim = true;
+    else if (state === '確認できた分') entry.partial = true;
+    if (month >= '2025-01' && [gross, points, vouchers, refunds, total].every(Number.isSafeInteger) &&
+        [points, vouchers, refunds].every(value => value >= 0) && gross - points - vouchers - refunds === total) {
+      months.set(month, {...entry, gross, points, vouchers, refunds, total});
+    } else if (Number.isSafeInteger(reported)) {
+      months.set(month, {...entry, total:reported, reported:true});
+    }
+  }
+  return months;
+}
+
+function readDashboard_({sheetId, ranges, shoppingId}) {
   const expected = [['状態'], ['タスク名', '実行時刻・頻度', '次回実行予定（JST）', '最終起動記録（JST）'],
     ['直近実行結果'], ['結果確認日時（JST）']];
   const fetchRows = extra => Sheets.Spreadsheets.Values.batchGet(sheetId, {
@@ -373,7 +420,7 @@ function readDashboard_({sheetId, ranges}) {
   completed.sort((a, b) => b.progress.completedAt.localeCompare(a.progress.completedAt));
   attachCardOrder_([...tasks, ...completed], result.valueRanges[expected.length + 3]?.values);
   attachLinks_([...tasks, ...completed], result.valueRanges[expected.length + 4]?.values);
-  attachMonthlyResults_(tasks, result.valueRanges[expected.length + 5]?.values);
+  attachMonthlyResults_(tasks, result.valueRanges[expected.length + 5]?.values, Date.now(), shoppingId);
   tasks.sort((a, b) => Number(b.review) - Number(a.review) ||
     (Date.parse(a.nextAt) || Infinity) - (Date.parse(b.nextAt) || Infinity));
   return {tasks, completed, reflectedAt, fetchedAt: new Date().toISOString(), progressComplete};

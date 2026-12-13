@@ -396,6 +396,7 @@ function monthlyPanel(months) {
     const item = element('div');
     item.append(element('span', name), element(tag, value));
     output.append(item);
+    return item;
   }
   function render(key) {
     if (key < first || key > last) return;
@@ -416,11 +417,25 @@ function monthlyPanel(months) {
     month.value = key;
     const entry = entries.get(key);
     output.replaceChildren();
+    output.classList.remove('shopping');
     if (!Number.isSafeInteger(entry?.total)) {
       line('合計', '未集計', 'strong');
       return;
     }
-    line(entry.partial ? '確認できた分' : '合計', yen(entry.total), 'strong');
+    if ([entry.gross, entry.points, entry.vouchers, entry.refunds].every(Number.isSafeInteger)) {
+      output.classList.add('shopping');
+      line('差引前合計', yen(entry.gross));
+      for (const [name, amount] of [['利用ポイント', entry.points], ['商品券等', entry.vouchers], ['返金', entry.refunds]]) {
+        line(name, (amount > 0 ? '−' : '') + yen(amount));
+      }
+      const net = line('差引後合計', yen(entry.total), 'strong');
+      if (entry.interim || entry.partial) {
+        net.firstChild.append(element('small', entry.interim ? '月途中' : '確認できた分'));
+      }
+      return;
+    }
+    const label = entry.interim ? '月途中' : entry.partial ? '確認できた分' : entry.reported ? '当時の報告額' : '合計';
+    line(label, yen(entry.total), 'strong');
     if (entry.partial) output.firstChild.className = 'partial';
     for (const game of entry.games || []) line(game.name, yen(game.total));
     if (Number.isSafeInteger(entry.google) && Number.isSafeInteger(entry.apple)) {

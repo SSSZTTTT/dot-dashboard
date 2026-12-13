@@ -37,7 +37,10 @@ def check_related(page):
         task.monthly = [{month:'2027-02'},{month:'2027-01',total:1200,google:600,apple:600,
             games:[{name:'作品甲',total:700},{name:'作品乙',total:500}]},
             {month:'2026-12',total:3000,google:2000,apple:1000},{month:'2026-11'}];
-        data.tasks[2].monthly = [{month:'2027-01',total:0},{month:'2026-11',total:450,partial:true}];
+        data.tasks[2].monthly = [
+            {month:'2027-03',gross:2200,points:300,vouchers:100,refunds:200,total:1600,interim:true},
+            {month:'2027-02',gross:1350,points:50,vouchers:0,refunds:0,total:1300,partial:true},
+            {month:'2027-01',total:0},{month:'2026-11',total:450,partial:true}];
         data.tasks[3].monthly = [{month:'2027-01'}];
         showDashboard(data);
     }""", fixture)
@@ -87,6 +90,16 @@ def check_related(page):
     shop = cards.nth(2)
     shop.locator('summary').click()
     assert shop.locator('.related').count() == 0
+    totals = shop.locator('.amounts')
+    assert totals.locator('b,strong').all_text_contents() == ['2,200円','−300円','−100円','−200円','1,600円']
+    assert '月途中' in totals.inner_text()
+    assert '差引前合計' in totals.inner_text() and '差引後合計' in totals.inner_text()
+    assert page.evaluate('document.documentElement.scrollWidth === innerWidth')
+    shop.get_by_role('button', name='前月').click()
+    assert '確認できた分' in totals.inner_text() and '月途中' not in totals.inner_text()
+    assert totals.locator('b,strong').all_text_contents() == ['1,350円','−50円','0円','0円','1,300円']
+    shop.get_by_role('button', name='前月').click()
+    assert '差引前合計' not in totals.inner_text()
     assert shop.locator('.amounts strong').inner_text() == '0円'
     assert shop.locator('.amounts b').count() == 0
     shop.get_by_role('button', name='前月').click()

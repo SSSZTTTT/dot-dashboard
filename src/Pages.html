@@ -129,7 +129,9 @@ progress::-webkit-progress-value{background:var(--accent)}
 .monthly .amounts{display:grid;gap:5px;padding-top:5px}
 .monthly .amounts>div{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;overflow-wrap:anywhere}
 .monthly .partial span{color:var(--amber);font-weight:600}
-.monthly .amounts div:nth-last-child(2):nth-child(4){padding-top:6px;border-top:1px solid #243958}
+.monthly .amounts:not(.shopping) div:nth-last-child(2):nth-child(4),.amounts.shopping>div:last-child{padding-top:6px;border-top:1px solid #243958}
+.shopping>div:not(:first-child):not(:last-child){color:#b7c6da}
+.shopping small{display:inline-block;font-size:11px;color:var(--amber);margin-left:6px}
 .monthly strong{color:#90c4ff;font-size:16px}
 .related{display:flex;gap:6px;flex-wrap:wrap;margin-top:12px}
 .related h4{margin:0;flex-basis:100%;font-size:12px;color:var(--sub);font-weight:500}
