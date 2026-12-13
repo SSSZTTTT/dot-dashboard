@@ -81,10 +81,11 @@ test('Pages GAS authorizes one-time Google codes and expires, renews, and revoke
       reads++;
       assert.equal(id, 'synthetic-id');
       const ranges = ["'タスク一覧'!A6:A", "'タスク一覧'!C6:F", "'タスク一覧'!K6:K", "'タスク一覧'!M6:M", "'タスク一覧'!A2:A3", "'進捗記録'!A4:H", "'段階設定'!A4:F"];
-      if (!cardSettings && options.ranges.length >= 8) throw new Error('No card settings tab');
+      if (!cardSettings && options.ranges.length >= 9) throw new Error('No card settings tab');
       if (cardSettings) ranges.push("'カード設定'!A4:B", "'関連リンク'!A4:E", "'月次結果'!A3:C");
-      if (options.ranges.length === 11 && !memoTab) throw Error('Missing memo tab');
+      if (options.ranges.length === 12 && !memoTab) throw Error('Missing memo tab');
       if (memoTab) ranges.push("'ダッシュボードメモ'!A1:H");
+      ranges.push("'タスク一覧'!J6:J");
       assert.deepEqual([...options.ranges], ranges);
       return {valueRanges: [
         {values: [['状態'], ['停止'], ['有効'], [], ['有効'], ['有効']]},
@@ -104,7 +105,8 @@ test('Pages GAS authorizes one-time Google codes and expires, renews, and revoke
           ['架空のイベント','案内','https://event.example.test/info',10]
         ]}, {values:[['タスク名','架空の予定'],['対象月','報告額（円）','集計状態'],
           ['2024-05','0','確定']]}] : []),
-        ...(memoTab ? [{values:[memoHeader,['private-id','','架空の連絡','本文','','','表示']]}] : [])
+        ...(memoTab ? [{values:[memoHeader,['private-id','','架空の連絡','本文','','','表示']]}] : []),
+        {values:[['タスクID'],[],['unique-test-key'],[],['same'],['same']]}
       ]};
     }}}}
   });
@@ -151,6 +153,10 @@ test('Pages GAS authorizes one-time Google codes and expires, renews, and revoke
   assert.ok(!html.includes('synthetic-shop'));
   assert.ok(html.includes('\\u003cscript>'));
   const tasks = result(html).data.tasks;
+  assert.equal(tasks[0].key,createHash('sha256').update('dot-card-v1:unique-test-key').digest('hex'));
+  assert.equal(tasks[1].key,undefined);
+  assert.equal(tasks[2].key,undefined);
+  assert.ok(!html.includes('unique-test-key'));
   assert.deepEqual(result(html).data.memos,[{heading:'架空の連絡',body:'本文'}]);
   assert.ok(!html.includes('private-id'));
   assert.equal(tasks.length, 3);

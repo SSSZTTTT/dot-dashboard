@@ -181,6 +181,7 @@ function milestoneBar(delivery, confirmed, configured) {
   return bar;
 }
 const icons = {
+  pushpin: 'M14 3l7 7-3 1-4 4-1 5-9-9 5-1 4-4zM8.5 15.5 3 21',
   clock: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0M12 7v5l3 2',
   mail: 'M3 5h18v14H3zM3 6l9 7 9-7',
   chev: 'M6 9l6 6 6-6',
@@ -613,12 +614,60 @@ function positionCards(list) {
     bottom = Math.max(bottom, end + shift + extra);
     return [card, shift];
   });
-  for (const [card, shift] of positions) card.style.setProperty('--push', shift + 'px');
+  for (const [card, shift] of positions) card.parentElement.style.setProperty('--push', shift + 'px');
   list.style.setProperty('--tail', (bottom - base) + 'px');
 }
 const cardSizes = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(entries => {
   const lists = new Set(entries.map(entry => entry.target.closest('ul')));
   for (const list of lists) if (list?.isConnected) positionCards(list);
+});
+
+const pinKey = 'dot-dashboard.pins.v1';
+function readPins() {
+  try {
+    return new Set(JSON.parse(localStorage.getItem(pinKey) || '[]').filter(validSession));
+  } catch (_) {
+    return new Set();
+  }
+}
+let pins = readPins();
+function arrangePins(list) {
+  const sorted = [...list.children].sort((a,b) =>
+    Number(pins.has(b.cardKey)) - Number(pins.has(a.cardKey)) || a.baseIndex - b.baseIndex);
+  sorted.forEach((item,i) => {
+    const button = item.querySelector('.pin');
+    if (button) {
+      const pinned = pins.has(item.cardKey);
+      button.setAttribute('aria-pressed', String(pinned));
+      button.title = pinned ? 'ピン留めを解除' : 'ピン留め';
+    }
+    if (list.children[i] !== item) list.insertBefore(item, list.children[i]);
+  });
+  positionCards(list);
+}
+function addPin(list, item, row) {
+  item.baseIndex = list.children.length;
+  if (!validSession(row.key)) return;
+  item.cardKey = row.key;
+  const button = element('button');
+  button.className = 'pin';
+  button.type = 'button';
+  button.setAttribute('aria-label', row.title + 'をピン留め');
+  button.append(icon('pushpin'));
+  button.addEventListener('click', () => {
+    if (pins.has(row.key)) pins.delete(row.key);
+    else pins.add(row.key);
+    try { localStorage.setItem(pinKey, JSON.stringify([...pins])); } catch (_) {}
+    arrangePins(list);
+    button.focus({preventScroll:true});
+  });
+  item.append(button);
+}
+window.addEventListener('storage', event => {
+  if (event.key !== pinKey && event.key !== null) return;
+  pins = readPins();
+  const list = document.querySelector('#tasks > ul');
+  if (list) arrangePins(list);
 });
 
 // Stable sort after filtering so ties retain each view's original order.
@@ -643,7 +692,12 @@ function showDashboard(data) {
     filter = key;
     for (const button of filters.children) button.setAttribute('aria-pressed', String(button.dataset.key === key));
     const list = element('ul');
-    for (const row of orderedCards(rows)) list.append(card(row));
+    for (const row of orderedCards(rows)) {
+      const item = card(row);
+      addPin(list, item, row);
+      list.append(item);
+    }
+    arrangePins(list);
     const empty = element('p', key === 'progress' ? '進捗記録に表示できる項目がありません。' : '該当するタスクはありません。');
     empty.className = 'empty';
     const container = document.getElementById('tasks');

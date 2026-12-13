@@ -52,6 +52,13 @@ summary{display:block;list-style:none;padding:12px 13px}
 summary::-webkit-details-marker{display:none}
 summary:focus-visible{outline-offset:-3px}
 .statusline{gap:8px;justify-content:space-between;align-items:flex-start}
+#tasks ul>li:has(>.pin){position:relative}
+li:has(>.pin)>details>summary .statusline{padding-right:33px}
+.pin{position:absolute;top:1px;right:1px;display:grid;place-items:center;width:44px;height:44px;color:#909caf;border-radius:12px}
+.pin svg{width:17px;height:17px}
+.pin:hover,.pin[aria-pressed=true]{color:var(--blue)}
+.pin[aria-pressed=true] svg{fill:#2157a1}
+.pin:focus-visible{outline-offset:-4px}
 h3{font-size:14px;line-height:1.5;font-weight:600;overflow-wrap:anywhere}
 .state{flex-shrink:0;color:var(--blue);background:#112442;border-radius:6px;font-size:11px;line-height:20px;padding:0 7px;font-weight:600}
 .state[data-tone=warn]{color:var(--amber);background:#302414}
@@ -82,6 +89,7 @@ details[open]>summary .chev{transform:rotate(180deg)}
   #tasks ul.packed{grid-auto-rows:92px;padding-bottom:calc(var(--bottom,0px) + var(--tail,0px))}
   #tasks ul.packed>li{display:block;min-height:0}
   #tasks ul.packed>li>details{position:relative;top:var(--push,0px)}
+  #tasks ul.packed>li>.pin{top:calc(1px + var(--push,0px))}
   #tasks ul.packed>li>details>summary{min-height:90px;align-content:center}
   #tasks ul.packed>li:has(.meter)>details>summary{min-height:192px}
 }

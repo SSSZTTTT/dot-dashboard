@@ -454,7 +454,7 @@ function readDashboard_({sheetId, ranges, shoppingId}) {
   const expected = [['状態'], ['タスク名', '実行時刻・頻度', '次回実行予定（JST）', '最終起動記録（JST）'],
     ['直近実行結果'], ['結果確認日時（JST）']];
   const fetchRows = extra => Sheets.Spreadsheets.Values.batchGet(sheetId, {
-    ranges: ranges.concat(extra), majorDimension: 'ROWS', valueRenderOption: 'FORMATTED_VALUE'
+    ranges: ranges.concat(extra, "'タスク一覧'!J6:J"), majorDimension: 'ROWS', valueRenderOption: 'FORMATTED_VALUE'
   });
   const progressRanges = ["'進捗記録'!A4:H", "'段階設定'!A4:F"];
   const cardRanges = [...progressRanges, "'カード設定'!A4:B"];
@@ -469,6 +469,7 @@ function readDashboard_({sheetId, ranges, shoppingId}) {
       // Legacy sheets may not have every optional tab.
     }
   }
+  const idRows = result?.valueRanges?.pop()?.values || [];
   if (![2, 3, 4, 5, 6, 7].includes(result?.valueRanges?.length - expected.length)) throw new Error('Unexpected response');
   const meta = result.valueRanges[expected.length].values;
   const reflectedAt = taskTime_(String(meta?.[0]?.[0] || '').split(' 時点')[0]);
@@ -480,6 +481,7 @@ function readDashboard_({sheetId, ranges, shoppingId}) {
     return values;
   });
   const tasks = [];
+  const byId = new Map();
   const [status, plan, results, times] = groups;
   for (let i = 1; i < status.length; i++) {
     if (taskText_(status[i]?.[0]) !== '有効') continue;
@@ -497,8 +499,14 @@ function readDashboard_({sheetId, ranges, shoppingId}) {
     tasks.push({title, frequency, state, label, waiting, nextAt, lastRunAt, checkedAt,
       review: state === 'failed' || state === 'unverified' ||
         (state === 'not_run' && label !== '未実行（予定前）')});
+    const id = String(idRows[i]?.[0] ?? '').trim();
+    if (id) byId.set(id, byId.has(id) ? null : tasks[tasks.length - 1]);
   }
   if (tasks.length !== Number(count[1])) throw new Error('Incomplete list');
+  for (const [id, task] of byId) {
+    if (task) task.key = hexBytes_(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,
+      'dot-card-v1:' + id, Utilities.Charset.UTF_8));
+  }
   const completed = [];
   const progressComplete = attachProgress_(tasks, result.valueRanges[expected.length + 1].values,
     result.valueRanges[expected.length + 2]?.values, completed);

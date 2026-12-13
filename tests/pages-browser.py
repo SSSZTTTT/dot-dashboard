@@ -27,6 +27,37 @@ fixture = {
                             'at': '2026-12-11T07:00:00+09:00', 'confirmed': []}}]
 }
 
+def check_pins(page):
+    render = """data => {
+        data.tasks.forEach((row,i) => {row.key=String(i+1).repeat(64); row.order=i});
+        showDashboard(data);
+    }"""
+    page.evaluate(render, fixture)
+    slots = page.locator('#tasks > ul > li')
+    pins = slots.locator('.pin')
+    assert pins.count() == 5 and slots.locator('summary .pin').count() == 0
+    assert pins.last.bounding_box()['width'] >= 44
+    pins.last.click()
+    assert pins.first.get_attribute('aria-pressed') == 'true'
+    assert slots.first.locator('details[open]').count() == 0
+    assert page.evaluate("JSON.parse(localStorage.getItem(pinKey))") == ['5'*64]
+    slots.nth(2).locator('summary').click()
+    pins.nth(2).click()
+    assert slots.first.locator('details[open]').count() == 1
+    assert slots.locator('h3').all_text_contents() == [fixture['tasks'][i]['title'] for i in [1,4,0,2,3]]
+    page.locator('#filters [data-key="review"]').click()
+    assert slots.count() == 1 and pins.first.get_attribute('aria-pressed') == 'false'
+    page.reload()
+    assert pins.count() == 0
+    page.evaluate(render.replace('showDashboard(data)', "data.tasks[1].title='改名後';showDashboard(data)"),fixture)
+    assert slots.first.locator('h3').inner_text() == '改名後'
+    assert pins.first.get_attribute('aria-pressed') == 'true'
+    pins.first.click()
+    pins.first.click()
+    assert page.evaluate("JSON.parse(localStorage.getItem(pinKey))") == []
+    assert slots.first.locator('h3').inner_text() == fixture['tasks'][0]['title']
+    assert page.evaluate('document.documentElement.scrollWidth === innerWidth')
+
 def check_memos(page):
     page.evaluate("""data => {
         window.beforeMemos = Date.now;
@@ -367,6 +398,9 @@ with sync_playwright() as playwright:
     desktop.route(origin + '/', lambda route: route.fulfill(content_type='text/html', path=pages / 'index.html'))
     desktop.route(origin + '/config.js', lambda route: route.fulfill(content_type='application/javascript', body=''))
     desktop.goto(origin + '/')
+    for width in (320,390,1280):
+        desktop.set_viewport_size({'width':width,'height':900})
+        check_pins(desktop)
     check_related(desktop)
     check_card_grid(desktop)
     desktop.close()
