@@ -31,6 +31,26 @@ h1{font-size:clamp(16px,4.6vw,21px);letter-spacing:-.04em;gap:8px;line-height:1.
 .controls{gap:6px}
 #clear,#refresh{display:grid;place-items:center;width:42px;border-radius:12px;color:var(--sub);border:1px solid var(--line)}
 #refresh{background:#102345;border-color:#1b407a;color:#83bcff}
+#managePins{display:grid;place-items:center;width:42px;border-radius:12px;color:#9dcbff;border:1px solid #284263}
+#pinMessage{color:#a8d3ff;font-size:13px;margin:10px 0 0}
+#pinMessage:empty{display:none}
+#pinDialog{color:var(--text);background:#101721;border:1px solid #2a4469;border-radius:16px;width:min(420px,calc(100% - 22px));padding:14px;max-height:85dvh}
+#pinDialog::backdrop{background:#01040cca}
+#pinDialog h2{font-size:17px}
+#pinDialog p{font-size:12px;color:var(--sub);margin-top:5px}
+#pinRows{max-height:50dvh;overflow:auto;overscroll-behavior:contain;margin:10px -6px}
+.pin-row{display:flex;align-items:center;gap:2px;padding:5px 0;border-top:1px solid #27344a}
+.pin-row span:nth-child(2){flex:1;min-width:0;overflow-wrap:anywhere;font-size:13px}
+.grip{display:grid;place-items:center;touch-action:none;width:30px;height:44px;cursor:grab;color:var(--sub);font-size:20px;user-select:none}
+.pin-row.moving{opacity:.6}
+.pin-row.drop{background:#18335b}
+#pinDialog button{min-height:44px;min-width:44px;padding:0 9px;color:#aad0ff;border-radius:9px;background:#172943}
+#pinDialog button:disabled{opacity:.36}
+.pin-row button{font-size:18px}
+.pin-actions{display:flex;align-items:center;justify-content:flex-end;gap:8px}
+#pinDialog #saveOrder{background:#1b64d5;color:#fff}
+#pinProgress{margin-right:auto;font-size:12px}
+@media(max-width:400px){.toolbar h1{font-size:14px;letter-spacing:-.06em}.toolbar .controls{gap:3px}.brand{display:none}}
 svg{width:18px;height:18px;flex-shrink:0;fill:none;stroke:currentColor;stroke-width:1.85;stroke-linecap:round;stroke-linejoin:round}
 #login{background:#1664df;padding:8px 20px;border-radius:10px;color:white;font-weight:650;margin-top:16px}
 #message{font-size:13px;color:var(--sub);margin-top:14px}
@@ -206,6 +226,7 @@ summary>.memo-line b{flex:1 1 86px;min-width:0;white-space:nowrap;overflow:hidde
     <div class="toolbar">
       <h1><span class="brand" aria-hidden="true"><i></i><i></i><i></i><i></i></span>Dot ダッシュボード</h1>
       <div class="controls">
+        <button id="managePins" aria-label="ピン管理" title="ピン管理" aria-haspopup="dialog" hidden></button>
         <button id="refresh" aria-label="最新の情報に更新" title="最新の情報に更新" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2 6M20 5v6h-6"/></svg></button>
         <button id="clear" aria-label="ログアウト" title="ログアウト" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 4H4v16h6M10 12h11m-5-5 5 5-5 5"/></svg></button>
       </div>
@@ -214,6 +235,18 @@ summary>.memo-line b{flex:1 1 86px;min-width:0;white-space:nowrap;overflow:hidde
     <button id="login" type="button" hidden>Google でログイン</button>
   </header>
   <div id="dashboard" hidden>
+    <p id="pinMessage" role="status"></p>
+    <dialog id="pinDialog" aria-labelledby="pinHeading">
+      <h2 id="pinHeading">ピン管理</h2>
+      <p>左のつまみをドラッグするか、上下ボタンで並べ替えます。保存すると他の端末でも更新時に反映されます。</p>
+      <div id="pinRows"></div>
+      <button type="button" id="importPins" hidden>この端末のピンを取り込む</button>
+      <div class="pin-actions">
+        <span id="pinProgress" role="status"></span>
+        <button id="cancelPins" type="button">キャンセル</button>
+        <button id="saveOrder" type="button">保存</button>
+      </div>
+    </dialog>
     <p id="notice" role="alert" hidden>一部の進捗を表示できません。進捗記録の入力を確認してください。</p>
     <nav aria-label="絞り込み" id="filters"></nav>
     <div id="tasks"></div>

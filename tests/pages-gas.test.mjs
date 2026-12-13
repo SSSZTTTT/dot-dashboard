@@ -240,6 +240,67 @@ test('Pages GAS authorizes one-time Google codes and expires, renews, and revoke
   assert.equal(sessions().length, 4);
 });
 
+test('Only valid owner sessions can read and save an ordered set under the generation lock', () => {
+  const properties = {};
+  let locked = false, reads = 0;
+  const config = {secret:'test-secret',owner:'owner@example.test',origin:'https://sample.example.test',
+    sheet:{sheetId:'fake-sheet',ranges:[]},
+    props:{getProperty:k=>properties[k], setProperty(k,v) {
+      assert.ok(locked);
+      assert.ok(['DOT_PAGES_SESSIONS','DOT_DASHBOARD_PINS_V1'].includes(k));
+      properties[k]=v;
+    }}};
+  const ctx = vm.createContext({
+    Utilities:{Charset:{},DigestAlgorithm:{},
+      computeHmacSha256Signature:(message,key)=>[...createHmac('sha256',key).update(message).digest()],
+      computeDigest:(_,data)=>[...createHash('sha256').update(data).digest()]},
+    LockService:{getScriptLock:()=>({
+      waitLock(){assert.ok(!locked);locked=true;},releaseLock(){locked=false;}
+    })},
+    Sheets:{Spreadsheets:{Values:{batchGet(id,opts) {
+      reads++;
+      assert.ok(locked);
+      assert.equal(id,'fake-sheet');
+      assert.deepEqual([...opts.ranges],["'タスク一覧'!A6:A","'タスク一覧'!J6:J","'タスク一覧'!A3"]);
+      return {valueRanges:[{values:[['状態'],['有効'],['有効'],['停止'],['有効'],['有効']]},
+        {values:[['タスクID'],['a'],['b'],['c'],['d'],['d']]},{values:[['稼働中 4件']]}]};
+    }}}}
+  });
+  for (const file of ['Read.gs','Code.gs']) vm.runInContext(readFileSync(new URL('../gas-pages/'+file,import.meta.url),'utf8'),ctx);
+  const one='a'.repeat(64), two='b'.repeat(64);
+  const [a,b,c,d] = ['a','b','c','d'].map(ctx.cardKey_);
+  const invoke = (input,settings=config)=>JSON.parse(JSON.stringify(ctx.pagesDispatch_(input,settings)));
+  const write = {action:'savePins',token:one,version:0,keys:[b,a]};
+  const read = {action:'readPins',token:two};
+  assert.equal(invoke(write).code,'AUTH_REQUIRED');
+  assert.equal(invoke(read).code,'AUTH_REQUIRED');
+  ctx.updatePagesSession_(config,'issue',one);
+  ctx.updatePagesSession_(config,'issue',two);
+  assert.equal(invoke(write,{...config,owner:'someone@example.test'}).code,'AUTH_REQUIRED');
+  assert.equal(invoke({...write,token:undefined}).code,'AUTH_REQUIRED');
+  assert.equal(invoke({...write,token:'e'.repeat(64)}).code,'AUTH_REQUIRED');
+  assert.equal(reads,0);
+  assert.deepEqual(invoke(read).pins,{version:0,keys:[]});
+  for (const keys of [[a,a],[c],[d],['bad'],[12],null,a,[...Array(51)].map((_,i)=>i.toString(16).padStart(64,'0'))]) {
+    assert.equal(invoke({...write,keys}).code,'PIN_INVALID');
+  }
+  assert.equal(invoke({...write,property:'other'}).code,'PIN_INVALID');
+  assert.equal(invoke({...write,version:'0'}).code,'PIN_INVALID');
+  assert.equal(properties.DOT_DASHBOARD_PINS_V1,undefined);
+  assert.deepEqual(invoke(write),{ok:true,version:1});
+  assert.deepEqual(invoke(read).pins,{version:1,keys:[b,a]});
+  assert.equal(invoke({...write,token:two,keys:[]}).code,'PIN_CONFLICT');
+  assert.deepEqual(JSON.parse(properties.DOT_DASHBOARD_PINS_V1),{version:1,keys:[b,a]});
+  assert.equal(invoke({...write,token:two,keys:[a,b],version:1}).version,2);
+  assert.deepEqual(invoke({...read,token:one}).pins.keys,[a,b]);
+  ctx.updatePagesSession_(config,'logout',two);
+  assert.equal(invoke(read).code,'AUTH_REQUIRED');
+  assert.equal(invoke({...write,token:two,keys:[],version:2}).code,'AUTH_REQUIRED');
+  assert.equal(invoke({...write,keys:[],version:2}).version,3);
+  assert.deepEqual(invoke({...read,token:one}).pins,{version:3,keys:[]});
+  assert.equal(locked,false);
+});
+
 test('Explicit IDs preserve settings on rename, with no accidental name fallback', () => {
   const ctx = vm.createContext({});
   vm.runInContext(readFileSync(new URL('../gas-pages/Read.gs', import.meta.url), 'utf8'), ctx);

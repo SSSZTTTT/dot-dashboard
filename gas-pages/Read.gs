@@ -504,6 +504,11 @@ function comparisonFields_(tasks, milestones, hasLinks, now, secret) {
   }
 }
 
+function cardKey_(id) {
+  return hexBytes_(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,
+    'dot-card-v1:' + id, Utilities.Charset.UTF_8));
+}
+
 function readDashboard_({sheetId, ranges, shoppingId}, secret) {
   const expected = [['状態'], ['タスク名', '実行時刻・頻度', '次回実行予定（JST）', '最終起動記録（JST）'],
     ['直近実行結果'], ['結果確認日時（JST）']];
@@ -558,8 +563,7 @@ function readDashboard_({sheetId, ranges, shoppingId}, secret) {
   }
   if (tasks.length !== Number(count[1])) throw new Error('Incomplete list');
   for (const [id, task] of byId) {
-    if (task) task.key = hexBytes_(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,
-      'dot-card-v1:' + id, Utilities.Charset.UTF_8));
+    if (task) task.key = cardKey_(id);
   }
   const completed = [];
   const milestones = new Map();

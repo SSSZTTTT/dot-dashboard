@@ -465,9 +465,120 @@ def check_card_grid(page):
     print('PASS Desktop card packing, expansion, expiry, resize and mobile layout')
 
 
+def check_pin_sync(browser, address, source):
+    # Two independent profiles share a synthetic RPC endpoint, never a live owner account.
+    state = {'version':0,'keys':[]}
+    actions = []
+    broken = [False]
+    keys = [str(i)*64 for i in range(1,6)]
+    def rpc(route):
+        req = json.loads(parse_qs(route.request.post_data)['payload'][0])
+        assert req.get('token') == test_token
+        action = req['action']
+        actions.append(action)
+        if action == 'resume':
+            data = json.loads(json.dumps(fixture))
+            for i,task in enumerate(data['tasks']):
+                task['key'] = keys[i]
+            if state['version']:
+                data['tasks'][2]['title'] = '改名後の架空カード'
+            data['pins'] = state
+            result = {'ok':True,'data':data}
+        elif action == 'readPins':
+            result = {'ok':True,'pins':state}
+        else:
+            assert action == 'savePins'
+            if broken[0]:
+                result = {'ok':False,'code':'READ_FAILED'}
+            elif req['version'] != state['version']:
+                result = {'ok':False,'code':'PIN_CONFLICT'}
+            else:
+                state.update(version=state['version']+1,keys=req['keys'])
+                result = {'ok':True,'version':state['version']}
+        reply = {'type':'DOT_DASHBOARD_REPLY','nonce':req['nonce'],'result':result}
+        route.fulfill(content_type='text/html',body='<script>top.postMessage(' +
+                      json.dumps(reply) + ',' + json.dumps(address.split('/',3)[0]+'//'+address.split('/')[2]) + ');</script>')
+    def device(width,local):
+        ctx = browser.new_context(viewport={'width':width,'height':810},is_mobile=width<500,has_touch=width<500)
+        ctx.route(address,lambda r:r.fulfill(content_type='text/html',body=source))
+        ctx.route(address+'config.js',lambda r:r.fulfill(content_type='application/javascript',
+                  body='window.DOT_PAGES_CONFIG={endpoint:'+json.dumps(endpoint)+'};'))
+        ctx.route(endpoint,rpc)
+        page = ctx.new_page()
+        page.add_init_script("""if (window === top && !sessionStorage.getItem('seeded')) {
+            localStorage.setItem('dot-dashboard.session.v1',JSON.stringify(%s));
+            localStorage.setItem('dot-dashboard.pins.v1',JSON.stringify(%s));
+            sessionStorage.setItem('seeded','1');
+        }""" % (json.dumps(dict(endpoint=endpoint,token=test_token)),json.dumps(local)))
+        page.goto(address)
+        page.locator('#managePins').wait_for(timeout=6000)
+        return page
+    def done(page):
+        page.locator('#managePins:enabled').wait_for(timeout=6000)
+        assert actions[-2:] == ['savePins','readPins']
+    def top(page):
+        return page.locator('#tasks > ul h3').all_text_contents()
+    phone = device(320,[keys[2],keys[4]])
+    pc = device(1280,[])
+    assert not state['keys']
+    phone.locator('#managePins').tap()
+    phone.locator('#importPins').tap()
+    assert phone.locator('.pin-row').count() == 2
+    cdp = phone.context.new_cdp_session(phone)
+    first, last = [node.bounding_box() for node in (phone.locator('.grip').first,phone.locator('.grip').last)]
+    for src,dst in [(first,last),(last,first)]:
+        for phase,box in [('touchStart',src),('touchMove',dst),('touchEnd',None)]:
+            points = [] if box is None else [{'x':box['x']+10,'y':box['y']+20,'id':1}]
+            cdp.send('Input.dispatchTouchEvent',{'type':phase,'touchPoints':points})
+            phone.wait_for_timeout(60)
+        assert fixture['tasks'][4 if src==first else 2]['title'] in phone.locator('.pin-row').first.inner_text()
+    cdp.detach()
+    phone.locator('.pin-row').first.get_by_role('button', name='下へ').tap()
+    assert phone.evaluate('document.documentElement.scrollWidth===innerWidth && pinDialog.scrollWidth<=pinDialog.clientWidth')
+    phone.locator('#saveOrder').tap()
+    done(phone)
+    assert state['keys'] == [keys[4],keys[2]]
+    assert top(phone)[0] == fixture['tasks'][4]['title']
+    pc.locator('.pin').first.click()
+    done(pc)
+    assert '別の端末' in pc.locator('#pinMessage').inner_text() and state['version']==1
+    assert top(pc)[0] == top(phone)[0]
+    pc.locator('#managePins').click()
+    first = pc.locator('.grip').first
+    first.drag_to(pc.locator('.grip').last)
+    assert pc.locator('#saveOrder').is_enabled()
+    pc.locator('#saveOrder').click()
+    done(pc)
+    assert state['keys']==[keys[2],keys[4]]
+    phone.evaluate("localStorage.setItem(pinKey,JSON.stringify(['1'.repeat(64)]))")
+    phone.reload()
+    phone.locator('#managePins').wait_for()
+    assert top(phone)[0]=='改名後の架空カード'
+    phone.locator('#managePins').tap()
+    assert phone.locator('#importPins').is_hidden()
+    phone.locator('.pin-row').last.get_by_role('button',name='解除').tap()
+    phone.locator('#saveOrder').tap()
+    done(phone)
+    assert state['keys']==[keys[2]]
+    phone.locator('.pin').first.tap()
+    done(phone)
+    assert state['keys']==[]
+    phone.locator('.pin').last.tap()
+    done(phone)
+    assert state['keys']==[keys[4]] and not phone.locator('#tasks details[open]').count()
+    broken[0] = True
+    phone.locator('.pin').first.tap()
+    phone.get_by_text('ピンの保存結果を確認できません',exact=False).wait_for(timeout=6000)
+    assert state['keys']==[keys[4]] and phone.locator('#managePins').is_disabled()
+    for page in (phone,pc):
+        page.context.close()
+    print('PASS separate clients, local import, drag and buttons, rename, conflict, readback, failure')
+
+
 with sync_playwright() as playwright:
     binary = r'C:\Program Files\Google\Chrome\Application\chrome.exe' if os.name == 'nt' else '/usr/bin/chromium'
     browser = playwright.chromium.launch(executable_path=binary)
+    check_pin_sync(browser,origin+'/',(pages / 'index.html').read_text(encoding='utf8'))
     desktop = browser.new_page()
     desktop.route(origin + '/', lambda route: route.fulfill(content_type='text/html', path=pages / 'index.html'))
     desktop.route(origin + '/config.js', lambda route: route.fulfill(content_type='application/javascript', body=''))

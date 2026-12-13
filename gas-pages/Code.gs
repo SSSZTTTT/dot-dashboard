@@ -61,9 +61,12 @@ function pagesDispatch_(input, config) {
       state: prefix + '.' + signState_(prefix, input.binding, config)};
   }
   const denied = {ok: false, code: 'AUTH_REQUIRED'};
+  if (input.action === 'savePins' || input.action === 'readPins') {
+    return updatePagesSession_(config, 'resume', input.token, () => pinRequest_(input,config)) || denied;
+  }
   if (input.action === 'resume') {
     if (!updatePagesSession_(config, 'resume', input.token)) return denied;
-    return {ok: true, data: readDashboard_(config.sheet, config.secret)};
+    return {ok: true, data: dashboardWithPins_(config)};
   }
   if (input.action === 'logout') {
     updatePagesSession_(config, 'logout', input.token);
@@ -77,13 +80,68 @@ function pagesDispatch_(input, config) {
       typeof identity.sub !== 'string' || !identity.sub ||
       (config.subject && identity.sub !== config.subject)) return denied;
 
-  const data = readDashboard_(config.sheet, config.secret);
+  const data = dashboardWithPins_(config);
   const token = signPagesValue_(['dot-pages-session-token-v1', Utilities.getUuid(), Utilities.getUuid()], config);
   updatePagesSession_(config, 'issue', token);
   return {ok: true, data, token};
 }
 
-function updatePagesSession_(config, action, token) {
+const PIN_PROPERTY_ = 'DOT_DASHBOARD_PINS_V1';
+function validPinList_(keys) {
+  return Array.isArray(keys) && keys.length <= 50 && keys.every(hexToken_) && new Set(keys).size === keys.length;
+}
+function pinState_(props) {
+  const raw = props.getProperty(PIN_PROPERTY_);
+  if (raw === null || raw === undefined) return {version:0,keys:[]};
+  const state = JSON.parse(raw);
+  if (!Number.isSafeInteger(state?.version) || state.version < 1 || !validPinList_(state.keys)) {
+    throw Error('Invalid pin state');
+  }
+  return {version:state.version, keys:state.keys};
+}
+function dashboardWithPins_(config) {
+  const data = readDashboard_(config.sheet, config.secret);
+  try {
+    data.pins = pinState_(config.props);
+  } catch (_) {
+    data.pins = null;
+  }
+  return data;
+}
+
+// Called only inside the authenticated session lock. Do not accept a sheet, range or property name.
+function pinRequest_(input, config) {
+  const pins = pinState_(config.props);
+  if (input.action === 'readPins') return {ok:true,pins};
+  const invalid = {ok:false,code:'PIN_INVALID'};
+  if (input.action !== 'savePins' || !Number.isSafeInteger(input.version) || input.version < 0 ||
+      !validPinList_(input.keys) || pins.version === Number.MAX_SAFE_INTEGER ||
+      Object.keys(input).some(k => !['action','origin','nonce','token','keys','version'].includes(k))) return invalid;
+  if (input.version !== pins.version) return {ok:false,code:'PIN_CONFLICT'};
+  const [status, ids, meta] = Sheets.Spreadsheets.Values.batchGet(config.sheet.sheetId, {
+    ranges:["'タスク一覧'!A6:A","'タスク一覧'!J6:J","'タスク一覧'!A3"],
+    majorDimension:'ROWS',valueRenderOption:'FORMATTED_VALUE'
+  }).valueRanges.map(part => part.values);
+  const count = /^稼働中\s*(\d+)件/.exec(meta?.[0]?.[0] || '');
+  if (status?.[0]?.[0] !== '状態' || !ids?.[0]?.[0] || !count) return invalid;
+  const allowed = new Map();
+  let active = 0;
+  for (let i = 1; i < status.length; i++) {
+    if (String(status[i]?.[0]).trim() !== '有効') continue;
+    active++;
+    const id = String(ids[i]?.[0] ?? '').trim();
+    if (id) {
+      const key = cardKey_(id);
+      allowed.set(key,!allowed.has(key));
+    }
+  }
+  if (active !== Number(count[1]) || !input.keys.every(key => allowed.get(key))) return invalid;
+  const version = pins.version + 1;
+  config.props.setProperty(PIN_PROPERTY_, JSON.stringify({version,keys:input.keys}));
+  return {ok:true,version};
+}
+
+function updatePagesSession_(config, action, token, onValid) {
   if (!hexToken_(token)) return false;
   const hash = signPagesValue_(['dot-pages-session-v1', token, config.origin,
     config.clientId, config.owner, config.subject, config.sheet.sheetId, config.sheet.ranges], config);
@@ -98,7 +156,7 @@ function updatePagesSession_(config, action, token) {
     if (existing >= 0) sessions.splice(existing, 1);
     if (action !== 'logout') sessions.push({hash, expiresAt: now + PAGES_SESSION_IDLE_MS_});
     config.props.setProperty(PAGES_SESSION_PROPERTY_, JSON.stringify(sessions.slice(-PAGES_SESSION_LIMIT_)));
-    return true;
+    return onValid ? onValid() : true;
   } finally {
     lock.releaseLock();
   }
