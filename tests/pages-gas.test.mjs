@@ -6,6 +6,7 @@ import vm from 'node:vm';
 
 const totalsHeader = ['対象月','ポイント前合計（円）','利用ポイント（円）','商品券等（円）','返金（円）','差引後合計（円）'];
 const reportHeader = ['当時の報告額（円）','集計状態'];
+const memoHeader = ['メモID','紐づけ先タスク名','見出し','本文','表示期限（JST）','参照URL','状態','並び順'];
 
 test('Pages GAS authorizes one-time Google codes and expires, renews, and revokes owner sessions', () => {
   let reads = 0;
@@ -18,6 +19,7 @@ test('Pages GAS authorizes one-time Google codes and expires, renews, and revoke
   let locked = false;
   let count = 3;
   let cardSettings = [];
+  let memoTab = true;
   const idleTime = 30 * 24 * 60 * 60 * 1000;
   const origin = 'https://sssztttt.github.io';
   const settings = {
@@ -81,6 +83,8 @@ test('Pages GAS authorizes one-time Google codes and expires, renews, and revoke
       const ranges = ["'タスク一覧'!A6:A", "'タスク一覧'!C6:F", "'タスク一覧'!K6:K", "'タスク一覧'!M6:M", "'タスク一覧'!A2:A3", "'進捗記録'!A4:H", "'段階設定'!A4:F"];
       if (!cardSettings && options.ranges.length >= 8) throw new Error('No card settings tab');
       if (cardSettings) ranges.push("'カード設定'!A4:B", "'関連リンク'!A4:E", "'月次結果'!A3:C");
+      if (options.ranges.length === 11 && !memoTab) throw Error('Missing memo tab');
+      if (memoTab) ranges.push("'ダッシュボードメモ'!A1:H");
       assert.deepEqual([...options.ranges], ranges);
       return {valueRanges: [
         {values: [['状態'], ['停止'], ['有効'], [], ['有効'], ['有効']]},
@@ -99,7 +103,8 @@ test('Pages GAS authorizes one-time Google codes and expires, renews, and revoke
           ['タスク名','表示名','URL','順番','集計'],
           ['架空のイベント','案内','https://event.example.test/info',10]
         ]}, {values:[['タスク名','架空の予定'],['対象月','報告額（円）','集計状態'],
-          ['2024-05','0','確定']]}] : [])
+          ['2024-05','0','確定']]}] : []),
+        ...(memoTab ? [{values:[memoHeader,['private-id','','架空の連絡','本文','','','表示']]}] : [])
       ]};
     }}}}
   });
@@ -146,6 +151,8 @@ test('Pages GAS authorizes one-time Google codes and expires, renews, and revoke
   assert.ok(!html.includes('synthetic-shop'));
   assert.ok(html.includes('\\u003cscript>'));
   const tasks = result(html).data.tasks;
+  assert.deepEqual(result(html).data.memos,[{heading:'架空の連絡',body:'本文'}]);
+  assert.ok(!html.includes('private-id'));
   assert.equal(tasks.length, 3);
   assert.ok(result(html).data.progressComplete);
   assert.deepEqual(tasks[0].progress.confirmed.map(e => e.stage), ['国際輸送', '国内配送']);
@@ -208,8 +215,13 @@ test('Pages GAS authorizes one-time Google codes and expires, renews, and revoke
   assert.deepEqual(ranked.tasks.map(t => t.order), [undefined, undefined, 0]);
   assert.ok(!JSON.stringify(ranked).includes('12345.75'));
   assert.ok(!JSON.stringify(ranked).includes('非表示の設定'));
+  memoTab = false;
+  const missing = result(post({...resume, token: latestToken})).data;
+  assert.deepEqual(missing.memos,[]);
+  assert.deepEqual(missing.tasks,ranked.tasks);
   cardSettings = null;
   const legacy = result(post({...resume, token: latestToken})).data;
+  assert.deepEqual(legacy.memos,[]);
   assert.deepEqual(legacy.tasks, tasks.map(({links,monthly,...rest}) => rest));
   assert.ok(legacy.progressComplete);
   count = 4;
@@ -217,6 +229,32 @@ test('Pages GAS authorizes one-time Google codes and expires, renews, and revoke
   assert.ok(result(post({action: 'logout', token: latestToken})).ok);
   assert.equal(result(post({...resume, token: latestToken})).code, 'AUTH_REQUIRED');
   assert.equal(sessions().length, 4);
+});
+
+test('Memos match exact parents and expire after the last JST minute without changing task order', () => {
+  const ctx = vm.createContext({});
+  vm.runInContext(readFileSync(new URL('../gas-pages/Read.gs', import.meta.url), 'utf8'), ctx);
+  const rows = [memoHeader,
+    ['a','架空の予定','期限あり','本文','2028-02-29 23:59','https://sample.example.test/info','表示',10],
+    ['b','','独立','','','javascript:alert(1)','表示',4],
+    ['c','架空','未一致','','','','表示',1],
+    ['d','架空の予定','表示しない','','','','非表示'],
+    ['e','','不正','','2028-02-30 16:00','','表示'],
+    ['f','','除外','','2028-02-29','','表示'],
+    ['b','','重複','','','','表示'],
+    ['g','架空の予定','先頭','','','https://name@host.example.test','表示',2]];
+  const now = Date.parse('2028-02-29T14:59:59.999Z');
+  const tasks = [{title:'別件'},{title:'架空の予定'}];
+  const memos = ctx.attachMemos_(tasks,rows,now);
+  assert.deepEqual(JSON.parse(JSON.stringify(memos)),[{heading:'未一致',body:''},{heading:'独立',body:''}]);
+  assert.equal(tasks[0].memos,undefined);
+  assert.deepEqual(Array.from(tasks[1].memos,m=>m.heading),['先頭','期限あり']);
+  assert.equal(tasks[1].memos[0].url,undefined);
+  assert.equal(tasks[1].memos[1].url,rows[1][5]);
+  const after = [{title:'架空の予定'}];
+  ctx.attachMemos_(after,rows,now+1);
+  assert.deepEqual(Array.from(after[0].memos,m=>m.heading),['先頭']);
+  assert.equal(ctx.attachMemos_(tasks,undefined,now).length,0);
 });
 
 test('Private links remain available across verified months, missing periods and read failures', () => {

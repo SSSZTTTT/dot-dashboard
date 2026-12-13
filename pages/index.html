@@ -153,6 +153,17 @@ progress::-webkit-progress-value{background:var(--accent)}
 .related h4{margin:0;flex-basis:100%;font-size:12px;color:var(--sub);font-weight:500}
 .related a{display:inline-flex;align-items:center;gap:6px;max-width:100%;min-height:40px;padding:7px 10px;border-radius:9px;border:1px solid #264774;background:#10203a;color:#9dcbff;text-decoration:none;overflow-wrap:anywhere;font-size:13px}
 .related a:hover,.related a:focus-visible{background:#18335b;outline:1px solid var(--blue)}
+#memos{margin-bottom:10px;padding:10px 13px;border:1px solid #263951;border-radius:13px;background:#0e1724}
+#memos h2{font-size:12px;color:var(--blue);margin:0 0 4px}
+.memo{font-size:13px;color:#c5d1e1;overflow-wrap:anywhere;white-space:pre-line}
+.memo+.memo{margin-top:6px;padding-top:6px;border-top:1px solid var(--line)}
+.info>.memo{margin:9px 0;padding-left:10px;border-left:2px solid #39659e}
+.memo-line{display:flex;align-items:baseline;justify-content:space-between;gap:3px 8px;flex-wrap:wrap}
+.memo b,.memo-line b{font-weight:550;color:#d9e8fb}
+summary>.memo-line{margin-top:6px;padding-left:7px;border-left:2px solid var(--blue);font-size:12px}
+summary>.memo-line b{flex:1 1 86px;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.memo-line time{color:#9dcbff;font-size:12px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.memo a{display:inline-flex;gap:5px;align-items:center;min-height:36px;color:#9dcbff;text-underline-offset:3px}
 .run{margin:10px 0 0;gap:4px}
 .run li{min-width:0}
 .run time,.run li span{display:block;margin-top:2px;font-size:12px;color:#dce3ef}
@@ -492,6 +503,13 @@ function expireBars() {
   for (const balance of document.querySelectorAll('#tasks .balance')) {
     nearest = Math.min(nearest, showCurrentBalance(balance, now));
   }
+  for (const memo of document.querySelectorAll('#tasks [data-memo-until]')) {
+    const until = Number(memo.dataset.memoUntil);
+    if (until > now) nearest = Math.min(nearest, until);
+    else memo.remove();
+  }
+  const section = document.getElementById('memos');
+  if (section && !section.querySelector('.memo')) section.remove();
   if (Number.isFinite(nearest)) expiryTimer = setTimeout(expireBars, Math.min(nearest - now, 2147483647));
 }
 document.addEventListener('visibilitychange', expireBars);
@@ -540,27 +558,61 @@ function card(row) {
     info.append(frequency);
   }
   if (tracked) progressView(row.progress, summary, info);
+  for (const memo of row.memos || []) appendMemo(info, memo, summary);
   if (!finished || row.checkedAt) info.append(runTimeline(row, tracked, finished));
   appendRelated(info, row);
   details.append(summary, info);
   item.append(details);
   return item;
 }
+function externalLink(link) {
+  let url;
+  try { url = new URL(link.url); } catch (_) { return; }
+  if (url.protocol !== 'https:' || url.username || url.password || !link.label) return;
+  const anchor = element('a', link.label);
+  anchor.href = url.href;
+  anchor.target = '_blank';
+  anchor.rel = 'noopener noreferrer';
+  anchor.referrerPolicy = 'no-referrer';
+  const arrow = element('span', '↗');
+  arrow.setAttribute('aria-hidden','true');
+  anchor.append(arrow);
+  return anchor;
+}
+function appendMemo(container, memo, summary) {
+  const line = element('div');
+  line.className = 'memo-line';
+  const heading = element('b', memo.heading || memo.body);
+  line.append(heading);
+  if (memo.deadline) {
+    const until = Date.parse(memo.deadline) + 60000;
+    if (!Number.isFinite(until)) return;
+    line.dataset.memoUntil = until;
+    const time = timestamp(memo.deadline);
+    time.append('まで');
+    time.setAttribute('aria-label', time.title + 'まで');
+    line.append(time);
+  }
+  const detail = element('div');
+  detail.className = 'memo';
+  if (line.dataset.memoUntil) detail.dataset.memoUntil = line.dataset.memoUntil;
+  if (summary) {
+    summary.append(line);
+    detail.append(element('b', heading.textContent));
+  } else detail.append(line);
+  if (memo.body && memo.heading) detail.append(element('div', memo.body));
+  if (memo.url) {
+    const link = externalLink({label:'参照先を開く', url:memo.url});
+    if (link) detail.append(link);
+  }
+  container.append(detail);
+}
 function appendRelated(info, row) {
   const links = element('div');
   links.className = 'related';
   for (const link of row.links || []) {
-    let url;
-    try { url = new URL(link.url); } catch (_) { continue; }
-    if (url.protocol !== 'https:' || url.username || url.password || !link.label) continue;
-    const anchor = element('a', link.label);
-    anchor.href = url.href;
-    anchor.target = '_blank';
-    anchor.rel = 'noopener noreferrer';
-    anchor.referrerPolicy = 'no-referrer';
-    const arrow = element('span', '↗');
-    arrow.setAttribute('aria-hidden','true');
-    anchor.append(arrow);
+    const anchor = externalLink(link);
+    if (!anchor) continue;
     links.append(anchor);
   }
   if (!links.childElementCount) return;
@@ -803,6 +855,13 @@ function showDashboard(data) {
     const container = document.getElementById('tasks');
     cardSizes?.disconnect();
     container.replaceChildren(rows.length ? list : empty);
+    if (key === 'all' && data.memos?.length) {
+      const section = element('section');
+      section.id = 'memos';
+      section.append(element('h2', 'メモ'));
+      for (const memo of data.memos) appendMemo(section, memo);
+      container.prepend(section);
+    }
     if (key === 'all' && data.completed?.length) {
       const section = element('details');
       section.className = 'completed';

@@ -217,6 +217,45 @@ function attachCardOrder_(tasks, rows) {
   }
 }
 
+function safeReference_(url) {
+  return !!url && url.length <= 2048 &&
+    /^https:\/\/(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}(?::\d{1,5})?(?:[/?#][^\s\\\x00-\x1f]*)?$/i.test(url);
+}
+
+// Attach only display fields. IDs, sort keys and unmatched parent names stay on the server.
+function attachMemos_(tasks, rows, now) {
+  const headers = ['メモID','紐づけ先タスク名','見出し','本文','表示期限（JST）','参照URL','状態','並び順'];
+  if (!headers.every((name,i) => rows?.[0]?.[i] === name ||
+      (i === 3 && rows[0][i] === '短い本文') || (i === 4 && rows[0][i] === '表示期限'))) return [];
+  const seen = new Set();
+  const pending = [];
+  for (const row of rows.slice(1)) {
+    const [id, parent, heading, body, deadline, url, state, raw] = row.map(v => String(v ?? '').trim());
+    if (state !== '表示' || !id || seen.has(id) || (!heading && !body)) continue;
+    const memo = {heading:taskText_(heading), body:taskText_(body)};
+    if (deadline) {
+      if (!/^\d{4}-\d\d-\d\d \d\d:\d\d$/.test(deadline)) continue;
+      memo.deadline = taskTime_(deadline);
+      if (!memo.deadline || Date.parse(memo.deadline) + 60000 <= now) continue;
+    }
+    if (safeReference_(url)) memo.url = url;
+    seen.add(id);
+    const order = raw && Number.isFinite(Number(raw)) ? Number(raw) : Infinity;
+    pending.push({memo, parent, order});
+  }
+  const standalone = [];
+  for (const {memo,parent} of pending.sort((a,b) => a.order - b.order)) {
+    const matches = parent ? tasks.filter(t => t.title === parent) : [];
+    if (matches.length !== 1) standalone.push(memo);
+    else {
+      const task = matches[0];
+      if (!task.memos) task.memos = [];
+      task.memos.push(memo);
+    }
+  }
+  return standalone;
+}
+
 // Only the private link table can select a source. No URL is fetched as a web request.
 function attachLinks_(tasks, rows) {
   if (!['タスク名','表示名','URL','順番','集計'].every((v,i) => rows?.[0]?.[i] === v)) return;
@@ -228,8 +267,7 @@ function attachLinks_(tasks, rows) {
     const [name, label, url, raw, mode] = row.map(v => String(v ?? '').trim());
     const task = unique.get(name);
     if (!task || !label || label.length > 80 || taskText_(label) !== label ||
-        /[\r\n<>]/.test(label) || !url || url.length > 2048 ||
-        !/^https:\/\/(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}(?::\d{1,5})?(?:[/?#][^\s\\\x00-\x1f]*)?$/i.test(url)) continue;
+        /[\r\n<>]/.test(label) || !safeReference_(url)) continue;
     const rank = /^\d{1,9}$/.test(raw) ? Number(raw) : Infinity;
     links.push({task, label, url, rank});
     if (mode === '月別集計') sources.push({task, url});
@@ -421,8 +459,9 @@ function readDashboard_({sheetId, ranges, shoppingId}) {
   const progressRanges = ["'進捗記録'!A4:H", "'段階設定'!A4:F"];
   const cardRanges = [...progressRanges, "'カード設定'!A4:B"];
   const linkRanges = [...cardRanges, "'関連リンク'!A4:E"];
+  const monthlyRanges = [...linkRanges, "'月次結果'!A3:C"];
   let result;
-  for (const extra of [[...linkRanges, "'月次結果'!A3:C"], linkRanges, cardRanges, progressRanges, ["'進捗記録'!A4:G"]]) {
+  for (const extra of [[...monthlyRanges, "'ダッシュボードメモ'!A1:H"], monthlyRanges, linkRanges, cardRanges, progressRanges, ["'進捗記録'!A4:G"]]) {
     try {
       result = fetchRows(extra);
       break;
@@ -430,7 +469,7 @@ function readDashboard_({sheetId, ranges, shoppingId}) {
       // Legacy sheets may not have every optional tab.
     }
   }
-  if (![2, 3, 4, 5, 6].includes(result?.valueRanges?.length - expected.length)) throw new Error('Unexpected response');
+  if (![2, 3, 4, 5, 6, 7].includes(result?.valueRanges?.length - expected.length)) throw new Error('Unexpected response');
   const meta = result.valueRanges[expected.length].values;
   const reflectedAt = taskTime_(String(meta?.[0]?.[0] || '').split(' 時点')[0]);
   const count = /^稼働中\s*(\d+)件/.exec(meta?.[1]?.[0] || '');
@@ -467,7 +506,8 @@ function readDashboard_({sheetId, ranges, shoppingId}) {
   attachCardOrder_([...tasks, ...completed], result.valueRanges[expected.length + 3]?.values);
   attachLinks_([...tasks, ...completed], result.valueRanges[expected.length + 4]?.values);
   attachMonthlyResults_(tasks, result.valueRanges[expected.length + 5]?.values, Date.now(), shoppingId);
+  const memos = attachMemos_(tasks, result.valueRanges[expected.length + 6]?.values, Date.now());
   tasks.sort((a, b) => Number(b.review) - Number(a.review) ||
     (Date.parse(a.nextAt) || Infinity) - (Date.parse(b.nextAt) || Infinity));
-  return {tasks, completed, reflectedAt, fetchedAt: new Date().toISOString(), progressComplete};
+  return {tasks, completed, memos, reflectedAt, fetchedAt: new Date().toISOString(), progressComplete};
 }

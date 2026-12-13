@@ -297,6 +297,13 @@ function expireBars() {
   for (const balance of document.querySelectorAll('#tasks .balance')) {
     nearest = Math.min(nearest, showCurrentBalance(balance, now));
   }
+  for (const memo of document.querySelectorAll('#tasks [data-memo-until]')) {
+    const until = Number(memo.dataset.memoUntil);
+    if (until > now) nearest = Math.min(nearest, until);
+    else memo.remove();
+  }
+  const section = document.getElementById('memos');
+  if (section && !section.querySelector('.memo')) section.remove();
   if (Number.isFinite(nearest)) expiryTimer = setTimeout(expireBars, Math.min(nearest - now, 2147483647));
 }
 document.addEventListener('visibilitychange', expireBars);
@@ -345,27 +352,61 @@ function card(row) {
     info.append(frequency);
   }
   if (tracked) progressView(row.progress, summary, info);
+  for (const memo of row.memos || []) appendMemo(info, memo, summary);
   if (!finished || row.checkedAt) info.append(runTimeline(row, tracked, finished));
   appendRelated(info, row);
   details.append(summary, info);
   item.append(details);
   return item;
 }
+function externalLink(link) {
+  let url;
+  try { url = new URL(link.url); } catch (_) { return; }
+  if (url.protocol !== 'https:' || url.username || url.password || !link.label) return;
+  const anchor = element('a', link.label);
+  anchor.href = url.href;
+  anchor.target = '_blank';
+  anchor.rel = 'noopener noreferrer';
+  anchor.referrerPolicy = 'no-referrer';
+  const arrow = element('span', '↗');
+  arrow.setAttribute('aria-hidden','true');
+  anchor.append(arrow);
+  return anchor;
+}
+function appendMemo(container, memo, summary) {
+  const line = element('div');
+  line.className = 'memo-line';
+  const heading = element('b', memo.heading || memo.body);
+  line.append(heading);
+  if (memo.deadline) {
+    const until = Date.parse(memo.deadline) + 60000;
+    if (!Number.isFinite(until)) return;
+    line.dataset.memoUntil = until;
+    const time = timestamp(memo.deadline);
+    time.append('まで');
+    time.setAttribute('aria-label', time.title + 'まで');
+    line.append(time);
+  }
+  const detail = element('div');
+  detail.className = 'memo';
+  if (line.dataset.memoUntil) detail.dataset.memoUntil = line.dataset.memoUntil;
+  if (summary) {
+    summary.append(line);
+    detail.append(element('b', heading.textContent));
+  } else detail.append(line);
+  if (memo.body && memo.heading) detail.append(element('div', memo.body));
+  if (memo.url) {
+    const link = externalLink({label:'参照先を開く', url:memo.url});
+    if (link) detail.append(link);
+  }
+  container.append(detail);
+}
 function appendRelated(info, row) {
   const links = element('div');
   links.className = 'related';
   for (const link of row.links || []) {
-    let url;
-    try { url = new URL(link.url); } catch (_) { continue; }
-    if (url.protocol !== 'https:' || url.username || url.password || !link.label) continue;
-    const anchor = element('a', link.label);
-    anchor.href = url.href;
-    anchor.target = '_blank';
-    anchor.rel = 'noopener noreferrer';
-    anchor.referrerPolicy = 'no-referrer';
-    const arrow = element('span', '↗');
-    arrow.setAttribute('aria-hidden','true');
-    anchor.append(arrow);
+    const anchor = externalLink(link);
+    if (!anchor) continue;
     links.append(anchor);
   }
   if (!links.childElementCount) return;
@@ -608,6 +649,13 @@ function showDashboard(data) {
     const container = document.getElementById('tasks');
     cardSizes?.disconnect();
     container.replaceChildren(rows.length ? list : empty);
+    if (key === 'all' && data.memos?.length) {
+      const section = element('section');
+      section.id = 'memos';
+      section.append(element('h2', 'メモ'));
+      for (const memo of data.memos) appendMemo(section, memo);
+      container.prepend(section);
+    }
     if (key === 'all' && data.completed?.length) {
       const section = element('details');
       section.className = 'completed';

@@ -27,7 +27,41 @@ fixture = {
                             'at': '2026-12-11T07:00:00+09:00', 'confirmed': []}}]
 }
 
+def check_memos(page):
+    page.evaluate("""data => {
+        window.beforeMemos = Date.now;
+        Date.now = () => Date.parse('2028-02-29T14:59:59.999Z');
+        const deadline = '2028-02-29T23:59:00+09:00';
+        data.tasks[2].memos = [{heading:'架空イベントの締切',body:'<img src=x>',deadline,
+                                 url:'https://sample.example.test/notice'}];
+        data.memos = [{heading:'単独の見出し',body:'テスト用のお知らせ',deadline,url:'javascript:alert(1)'}];
+        showDashboard(data);
+    }""", fixture)
+    assert page.locator('#memos').is_visible()
+    assert page.locator('#memos a').count() == 0
+    assert page.locator('#tasks h3').all_text_contents() == [t['title'] for t in fixture['tasks']]
+    assert page.get_by_role('button', name='すべて 5').count() == 1
+    target = page.locator('#tasks > ul > li').nth(2)
+    assert target.locator('summary .memo-line time').inner_text() == '02/29 23:59まで'
+    assert target.locator('.memo').is_hidden()
+    target.locator('summary').click()
+    assert '<img src=x>' in target.locator('.memo').inner_text()
+    assert page.locator('#tasks img').count() == 0
+    link = target.locator('.memo a')
+    assert link.is_visible() and link.get_attribute('rel') == 'noopener noreferrer'
+    assert link.get_attribute('referrerpolicy') == 'no-referrer'
+    assert page.evaluate('document.documentElement.scrollWidth === innerWidth')
+    page.evaluate("""() => {
+        Date.now = () => Date.parse('2028-02-29T15:00:00Z');
+        document.dispatchEvent(new Event('visibilitychange'));
+    }""")
+    assert page.locator('#memos,.memo,.memo-line').count() == 0
+    assert target.locator('details[open]').count() == 1
+    page.evaluate('Date.now = window.beforeMemos')
+    page.evaluate('data => showDashboard(data)', fixture)
+
 def check_related(page):
+    check_memos(page)
     page.evaluate("""data => {
         window.origClock = Date.now;
         Date.now = () => Date.parse('2027-03-01T00:00:00+09:00');
@@ -569,11 +603,17 @@ with sync_playwright() as playwright:
                         assert page.locator('#tasks > ul > li').count() == len(fixture['tasks'])
                         assert calls == calls_before
                         page.evaluate('Date.now = window.realNow')
+                        page.evaluate("""data => {
+                            data.memos = [{heading:'ログアウト確認'}];
+                            showDashboard(data);
+                        }""", fixture)
+                        assert page.locator('#memos').is_visible()
                         second.get_by_role('button', name='ログアウト').tap()
                         second.get_by_text('Google アカウントで本人確認してください。').wait_for()
                         assert 'logout' in calls
                         page.locator('#dashboard').wait_for(state='hidden')
                         assert page.locator('#tasks h3').count() == 0
+                        assert page.locator('#memos,.memo,.memo-line').count() == 0
                         assert page.locator('.related,.monthly').count() == 0
                         assert page.reload().ok
                         page.get_by_text('Google アカウントで本人確認してください。').wait_for()
