@@ -46,6 +46,16 @@ nav button[aria-pressed=true]{color:var(--blue)}
 nav button[aria-pressed=true]::after{content:'';position:absolute;bottom:-1px;left:5px;right:5px;height:3px;background:var(--accent);border-radius:6px}
 nav button[data-key=review]:not([aria-pressed=true]) b{color:var(--amber)}
 #tasks ul{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,325px),1fr));gap:10px;align-items:start}
+.highlights:empty{display:none}
+.highlights{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,380px),1fr));gap:10px;margin-bottom:10px}
+.highlights section{min-width:0;border-radius:13px;background:#0e1827;border:1px solid #253a58;padding:10px 13px 4px}
+.highlights h2{color:var(--blue);font-size:12px;font-weight:600}
+.highlights button{display:flex;align-items:center;width:100%;gap:8px;font-size:13px;text-align:left}
+.highlights button+button{border-top:1px solid #21314a}
+.highlights button span{flex:1;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.highlights button b{font-size:12px;font-weight:500;color:#a8d3ff;max-width:56%}
+.highlights .urgent b{color:var(--amber)}
+.highlights svg{transform:rotate(-90deg);width:14px;color:var(--sub)}
 details{background:var(--card);border:1px solid var(--line);border-radius:13px;overflow:hidden}
 details[open]{border-color:#31558b}
 summary{display:block;list-style:none;padding:12px 13px}
@@ -450,7 +460,7 @@ function progressView(record, summary, info) {
   check.className = 'check';
   const outcome = latest && latest.stage === stage ? '段階を確認' : stage || '未確認';
   const result = element('strong', outcome);
-  if (stage === '取得失敗' || stage === '要確認') result.className = 'warning';
+  if (['取得失敗','要確認','要対応'].includes(stage)) result.className = 'warning';
   check.append(element('span', '直近の確認'), result, timestamp(at));
   summary.append(check);
   if (counted && !record.steps) {
@@ -519,6 +529,8 @@ function expireBars() {
   }
   const section = document.getElementById('memos');
   if (section && !section.querySelector('.memo')) section.remove();
+  const highlights = document.querySelector('#tasks .highlights');
+  if (highlights) nearest = Math.min(nearest, summaryViews.get(highlights)(now));
   if (Number.isFinite(nearest)) expiryTimer = setTimeout(expireBars, Math.min(nearest - now, 2147483647));
 }
 document.addEventListener('visibilitychange', expireBars);
@@ -615,6 +627,7 @@ function appendMemo(container, memo, summary) {
     if (link) detail.append(link);
   }
   container.append(detail);
+  return detail;
 }
 function appendRelated(info, row) {
   const links = element('div');
@@ -889,9 +902,135 @@ function orderedCards(rows) {
   const rank = row => Number.isSafeInteger(row.order) && row.order >= 0 ? row.order : Infinity;
   return [...rows].sort((a, b) => rank(a) === rank(b) ? 0 : rank(a) - rank(b));
 }
+const comparisonKey = 'dot-dashboard.comparison.v1';
+const recentWindow = 30 * 60 * 1000;
+const summaryViews = new WeakMap();
+
+// Compare only signed fields. A missing field never replaces the last known fingerprint.
+function recentChanges(data) {
+  let saved;
+  try { saved = JSON.parse(localStorage.getItem(comparisonKey)); } catch (_) {}
+  const fetched = Date.parse(data.fetchedAt);
+  const now = Date.now();
+  const newer = !Number.isFinite(saved?.fetched) || fetched >= saved.fetched;
+  const rows = {};
+  const changes = new Map();
+  for (const task of data.tasks) {
+    if (!validSession(task.key)) continue;
+    const current = task.comparison || {};
+    const old = saved?.rows?.[task.key] || {};
+    const record = {};
+    const labels = [];
+    function compare(name, value, changed, label) {
+      const before = old[name];
+      const known = validSession(value);
+      const mark = known ? value : before;
+      if (!validSession(mark)) return;
+      record[name] = mark;
+      const until = changed && newer ? now + recentWindow : mark === before ? old[name+'Until'] : 0;
+      if (Number.isFinite(until) && until > now) {
+        record[name+'Until'] = until;
+        if (known) labels.push(label);
+      }
+    }
+    compare('stage',current.stage,validSession(old.stage) && current.earlier?.includes(old.stage),'配送が進行');
+    const amount = validSession(current.period) && validSession(current.amount);
+    compare('amount',amount ? current.amount : undefined,
+      amount && old.period === current.period && validSession(old.amount) && current.amount !== old.amount,'金額変更');
+    if (amount) record.period = current.period;
+    else if (validSession(old.period)) record.period = old.period;
+    const oldLinks = Array.isArray(old.links) ? old.links.filter(validSession) : null;
+    const links = Array.isArray(current.links) ? current.links.filter(validSession) : null;
+    if (links || oldLinks) {
+      record.links = [...new Set([...(oldLinks || []),...(links || [])])].slice(-100);
+      const added = newer && oldLinks && links?.find(value => !oldLinks.includes(value));
+      const mark = added || old.added;
+      const until = added ? now + recentWindow : old.linkUntil;
+      if (validSession(mark) && Number.isFinite(until) && until > now) {
+        record.added = mark;
+        record.linkUntil = until;
+        if (links?.includes(mark)) labels.push('リンク追加');
+      }
+    }
+    rows[task.key] = record;
+    if (labels.length && !task.cancelled) changes.set(task,labels);
+  }
+  if (newer && Object.keys(rows).length) {
+    try { localStorage.setItem(comparisonKey, JSON.stringify({fetched,rows})); } catch (_) {}
+  }
+  return changes;
+}
+
+function setupHighlights(container, data, targets, changes) {
+  const box = element('div');
+  box.className = 'highlights';
+  container.prepend(box);
+  function group(title, entries) {
+    const section = element('section');
+    section.append(element('h2',title));
+    for (const {target,text,label} of entries) {
+      const button = element('button');
+      button.type = 'button';
+      button.append(element('span',text), element('b',label), icon('chev'));
+      button.addEventListener('click', () => {
+        const details = target.querySelector('details');
+        if (details) details.open = true;
+        const focus = details?.querySelector('summary') || target;
+        if (!details) focus.tabIndex = -1;
+        focus.focus({preventScroll:true});
+        requestAnimationFrame(() => focus.scrollIntoView({block:'center'}));
+      });
+      section.append(button);
+    }
+    return section;
+  }
+  const updated = [...changes].map(([task,labels]) =>
+    ({target:targets.get(task),text:task.title,label:labels.join('・')}));
+  if (updated.length) box.append(group('前回開いてからの変更',updated));
+  const windowMs = 5 * 86400000;
+  let previous = '';
+  summaryViews.set(box, now => {
+    const urgent = [];
+    let next = Infinity;
+    function deadline(memo, target) {
+      if (!memo.deadline || !target) return;
+      const at = Date.parse(memo.deadline);
+      if (!Number.isFinite(at) || at + 60000 <= now) return;
+      if (at > now + windowMs) {
+        next = Math.min(next, at - windowMs);
+        return;
+      }
+      urgent.push({target,at,text:memo.heading || memo.body,label:dateFormatter.format(at).slice(5) + 'まで'});
+    }
+    for (const task of data.tasks) {
+      if (task.cancelled || task.progress?.completedAt) continue;
+      const target = targets.get(task);
+      for (const memo of task.memos || []) deadline(memo,target);
+      const action = task.action || task.progress?.stage;
+      if (['要対応','要確認'].includes(action)) {
+        urgent.push({target,at:Infinity,text:task.title,label:action});
+      }
+    }
+    for (const memo of data.memos || []) deadline(memo,targets.get(memo));
+    const top = urgent.sort((a,b) => a.at - b.at).slice(0,3);
+    const signature = JSON.stringify(top.map(e => [e.text,e.label,e.at]));
+    if (signature !== previous) {
+      box.querySelector('.urgent')?.remove();
+      if (top.length) {
+        const section = group('要対応・期限が近いもの',top);
+        section.className = 'urgent';
+        box.prepend(section);
+      }
+      previous = signature;
+    }
+    return next;
+  });
+}
+
 function showDashboard(data) {
   if (!Array.isArray(data?.tasks) || !Number.isFinite(Date.parse(data.fetchedAt)) ||
       !Number.isFinite(Date.parse(data.reflectedAt))) throw new Error('Expected task list');
+  const changes = recentChanges(data);
   const groups = [
     ['all', 'すべて', data.tasks],
     ['review', '要確認', data.tasks.filter(row => row.review)],
@@ -906,8 +1045,10 @@ function showDashboard(data) {
     filter = key;
     for (const button of filters.children) button.setAttribute('aria-pressed', String(button.dataset.key === key));
     const list = element('ul');
+    const targets = new Map();
     for (const row of orderedCards(rows)) {
       const item = card(row);
+      targets.set(row,item);
       addPin(list, item, row);
       list.append(item);
     }
@@ -921,9 +1062,10 @@ function showDashboard(data) {
       const section = element('section');
       section.id = 'memos';
       section.append(element('h2', 'メモ'));
-      for (const memo of data.memos) appendMemo(section, memo);
+      for (const memo of data.memos) targets.set(memo,appendMemo(section, memo));
       container.prepend(section);
     }
+    if (key === 'all') setupHighlights(container, data, targets, changes);
     if (key === 'all' && data.completed?.length) {
       const section = element('details');
       section.className = 'completed';
