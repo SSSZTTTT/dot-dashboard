@@ -218,6 +218,7 @@ summary>.memo-line b{flex:1 1 86px;min-width:0;white-space:nowrap;overflow:hidde
   summary{padding:10px 12px}
 }
 @media(max-width:365px){.facts{font-size:11px;gap:4px 8px}.facts time{margin-left:4px}.run time{font-size:11px}.note{font-size:10px}}
+.highlights .recent-changes{padding:0 10px}.recent-layout{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;gap:8px}.recent-layout details{min-width:0}.recent-layout summary{display:flex;align-items:center;justify-content:space-between;gap:5px;min-height:44px;color:var(--blue);font-size:12px;font-weight:600;list-style:none}.recent-layout summary::-webkit-details-marker{display:none}.recent-layout summary svg{transform:none;flex:none}.recent-layout details[open] summary svg{transform:rotate(180deg)}.recent-entries{padding-bottom:5px}.highlights button.recent-read{width:auto;align-self:start;min-height:44px;padding:0 5px;white-space:nowrap;font-size:12px;color:#a8d3ff;text-decoration:underline;text-underline-offset:3px}.recent-layout summary:focus-visible,.highlights button.recent-read:focus-visible{outline:2px solid var(--blue);outline-offset:-2px}
 </style>
 </head>
 <body>
@@ -1114,16 +1115,25 @@ function orderedCards(rows) {
 const comparisonKey = 'dot-dashboard.comparison.v1';
 const recentWindow = 30 * 60 * 1000;
 const summaryViews = new WeakMap();
+let comparisonInMemory;
+function readComparison() {
+  try { return JSON.parse(localStorage.getItem(comparisonKey)); }
+  catch (_) { return comparisonInMemory; }
+}
+function saveComparison(value) {
+  comparisonInMemory = value;
+  try { localStorage.setItem(comparisonKey, JSON.stringify(value)); } catch (_) {}
+}
 
 // Compare only signed fields. A missing field never replaces the last known fingerprint.
 function recentChanges(data) {
-  let saved;
-  try { saved = JSON.parse(localStorage.getItem(comparisonKey)); } catch (_) {}
+  const saved = readComparison();
   const fetched = Date.parse(data.fetchedAt);
   const now = Date.now();
   const newer = !Number.isFinite(saved?.fetched) || fetched >= saved.fetched;
   const rows = {};
   const changes = new Map();
+  const visible = [];
   for (const task of data.tasks) {
     if (!validSession(task.key)) continue;
     const current = task.comparison || {};
@@ -1139,7 +1149,10 @@ function recentChanges(data) {
       const until = changed && newer ? now + recentWindow : mark === before ? old[name+'Until'] : 0;
       if (Number.isFinite(until) && until > now) {
         record[name+'Until'] = until;
-        if (known) labels.push(label);
+        if (known) {
+          labels.push(label);
+          if (!task.cancelled) visible.push([task.key, name, mark, until]);
+        }
       }
     }
     compare('stage',current.stage,validSession(old.stage) && current.earlier?.includes(old.stage),'配送が進行');
@@ -1158,25 +1171,39 @@ function recentChanges(data) {
       if (validSession(mark) && Number.isFinite(until) && until > now) {
         record.added = mark;
         record.linkUntil = until;
-        if (links?.includes(mark)) labels.push('リンク追加');
+        if (links?.includes(mark)) {
+          labels.push('リンク追加');
+          if (!task.cancelled) visible.push([task.key, 'link', mark, until]);
+        }
       }
     }
     rows[task.key] = record;
     if (labels.length && !task.cancelled) changes.set(task,labels);
   }
   if (newer && Object.keys(rows).length) {
-    try { localStorage.setItem(comparisonKey, JSON.stringify({fetched,rows})); } catch (_) {}
+    saveComparison({fetched,rows});
   }
-  return changes;
+  return {changes, markRead() {
+    const latest = readComparison();
+    let modified = false;
+    for (const [task, type, fingerprint, until] of visible) {
+      const row = latest?.rows?.[task];
+      const field = type === 'link' ? 'added' : type;
+      if (row?.[field] !== fingerprint || row[type+'Until'] !== until) continue;
+      delete row[type+'Until'];
+      if (type === 'link') delete row.added;
+      modified = true;
+    }
+    if (modified) saveComparison(latest);
+    changes.clear();
+  }};
 }
 
-function setupHighlights(container, data, targets, changes) {
+function setupHighlights(container, data, targets, recent) {
   const box = element('div');
   box.className = 'highlights';
   container.prepend(box);
-  function group(title, entries) {
-    const section = element('section');
-    section.append(element('h2',title));
+  function addEntries(section, entries) {
     for (const {target,text,label} of entries) {
       const button = element('button');
       button.type = 'button';
@@ -1191,11 +1218,41 @@ function setupHighlights(container, data, targets, changes) {
       });
       section.append(button);
     }
+  }
+  function group(title, entries) {
+    const section = element('section');
+    section.append(element('h2',title));
+    addEntries(section, entries);
     return section;
   }
-  const updated = [...changes].map(([task,labels]) =>
+  const updated = [...recent.changes].map(([task,labels]) =>
     ({target:targets.get(task),text:task.title,label:labels.join('・')}));
-  if (updated.length) box.append(group('前回開いてからの変更',updated));
+  if (updated.length) {
+    const section = element('section');
+    section.className = 'recent-changes';
+    const layout = element('div');
+    layout.className = 'recent-layout';
+    const details = element('details');
+    const summary = element('summary');
+    summary.append(element('span','前回開いてからの変更 ' + updated.length + '件'),icon('chev'));
+    const content = element('div');
+    content.className = 'recent-entries';
+    addEntries(content, updated);
+    details.append(summary, content);
+    const mark = element('button','既読にする');
+    mark.type = 'button';
+    mark.className = 'recent-read';
+    mark.setAttribute('aria-label','前回開いてからの変更を既読にする');
+    mark.addEventListener('click', () => {
+      recent.markRead();
+      section.remove();
+      const selected = filters.querySelector('[aria-pressed="true"]');
+      selected?.focus({preventScroll:true});
+    });
+    layout.append(details,mark);
+    section.append(layout);
+    box.append(section);
+  }
   const windowMs = 5 * 86400000;
   let previous = '';
   summaryViews.set(box, now => {
@@ -1240,7 +1297,7 @@ function showDashboard(data) {
   if (!Array.isArray(data?.tasks) || !Number.isFinite(Date.parse(data.fetchedAt)) ||
       !Number.isFinite(Date.parse(data.reflectedAt))) throw new Error('Expected task list');
   initPinView(data);
-  const changes = recentChanges(data);
+  const recent = recentChanges(data);
   const groups = [
     ['all', 'すべて', data.tasks],
     ['review', '要確認', data.tasks.filter(row => row.review)],
@@ -1275,7 +1332,7 @@ function showDashboard(data) {
       for (const memo of data.memos) targets.set(memo,appendMemo(section, memo));
       container.prepend(section);
     }
-    if (key === 'all') setupHighlights(container, data, targets, changes);
+    if (key === 'all') setupHighlights(container, data, targets, recent);
     if (key === 'all' && data.completed?.length) {
       const section = element('details');
       section.className = 'completed';
