@@ -65,6 +65,8 @@ summary.has-balance{padding-block:9px}
 .balance{display:flex;align-items:center;gap:4px 7px;flex-wrap:wrap;margin-top:3px;color:var(--sub);font-size:12px}
 .balance strong{font-size:18px;line-height:24px;margin-left:auto;color:#91c6ff;overflow-wrap:anywhere}
 .balance small{padding:1px 5px;border-radius:5px;background:#302414;color:var(--amber);font-size:11px}
+.balance .verified{flex-basis:100%;font-size:11px;font-variant-numeric:tabular-nums}
+.billing strong:only-of-type{font-size:17px}
 .has-balance .next{margin-top:4px}
 details[open]>summary .chev{transform:rotate(180deg)}
 .completed{margin-top:16px;background:transparent;padding:0 8px}
@@ -452,6 +454,24 @@ function progressView(record, summary, info) {
   info.append(log);
 }
 const completionWindow = 72 * 60 * 60 * 1000;
+const billingCards = new WeakMap();
+function showCurrentBilling(balance, now) {
+  const row = billingCards.get(balance);
+  const month = new Date(now + 9 * 3600000).toISOString().slice(0, 7);
+  const entry = row.monthly.find(m => m.month === month && m.interim);
+  const checked = row.billingCheckedAt;
+  const known = checked.startsWith(month) && Number.isSafeInteger(entry?.total);
+  balance.replaceChildren(element('span', '今月（' + Number(month.slice(5)) + '月）'));
+  if (known) balance.append(element('small', '月途中'));
+  balance.append(element('strong', known ? yen(entry.total) : '今月は未確認'));
+  if (checked) {
+    const note = element('div', '最終確認 ');
+    note.className = 'verified';
+    note.append(timestamp(checked), ' JST');
+    balance.append(note);
+  }
+  return Date.UTC(Number(month.slice(0,4)), Number(month.slice(5)), 1) - 9 * 3600000;
+}
 let expiryTimer;
 // A local one-shot timer removes only the summary visuals, preserving open details.
 function expireBars() {
@@ -467,7 +487,10 @@ function expireBars() {
     summary.querySelectorAll('.stage,.meter,.check').forEach(node => node.remove());
     delete summary.dataset.until;
   }
-  if (Number.isFinite(nearest)) expiryTimer = setTimeout(expireBars, nearest - now);
+  for (const balance of document.querySelectorAll('#tasks .balance.billing')) {
+    nearest = Math.min(nearest, showCurrentBilling(balance, now));
+  }
+  if (Number.isFinite(nearest)) expiryTimer = setTimeout(expireBars, Math.min(nearest - now, 2147483647));
 }
 document.addEventListener('visibilitychange', expireBars);
 window.addEventListener('pageshow', expireBars);
@@ -495,7 +518,11 @@ function card(row) {
     balance.className = 'balance';
     summary.classList.add('has-balance');
     summary.append(balance);
-    info.append(monthlyPanel(row.monthly, balance));
+    if (typeof row.billingCheckedAt === 'string') {
+      balance.classList.add('billing');
+      billingCards.set(balance, row);
+    }
+    info.append(monthlyPanel(row.monthly, billingCards.has(balance) ? null : balance));
   }
   if (finished) {
     status.textContent = '完了';
@@ -541,12 +568,13 @@ function appendRelated(info, row) {
   links.prepend(element('h4', '関連リンク'));
   info.append(links);
 }
+const yen = value => value.toLocaleString('ja-JP') + '円';
 function monthlyPanel(months, balance) {
   const panel = element('section');
   panel.className = 'monthly';
   panel.setAttribute('aria-label', '月別集計');
   if (!months.length) {
-    balance.append(element('span', '月別集計'), element('strong', '未集計'));
+    balance?.append(element('span', '月別集計'), element('strong', '未集計'));
     const unavailable = element('div', '未集計（集計を取得できませんでした）');
     unavailable.className = 'amounts';
     panel.append(unavailable);
@@ -601,7 +629,6 @@ function monthlyPanel(months, balance) {
     deductions.setAttribute('aria-expanded', String(!output.hidden));
   });
   panel.append(controls, picker, sites, deductions, output);
-  const yen = value => value.toLocaleString('ja-JP') + '円';
   function line(name, value, tag = 'b') {
     const item = element('div');
     item.append(element('span', name), element(tag, value));
@@ -627,13 +654,15 @@ function monthlyPanel(months, balance) {
     month.value = key;
     const entry = entries.get(key);
     const known = Number.isSafeInteger(entry?.total);
-    balance.replaceChildren(element('span', title.textContent));
-    if (entry?.interim || entry?.partial || entry?.reported) {
-      balance.append(element('small', entry.interim ? '月途中' : entry.partial ? '確認できた分' : '当時の報告額'));
+    if (balance) {
+      balance.replaceChildren(element('span', title.textContent));
+      if (entry?.interim || entry?.partial || entry?.reported) {
+        balance.append(element('small', entry.interim ? '月途中' : entry.partial ? '確認できた分' : '当時の報告額'));
+      }
+      const amount = element('strong', known ? yen(entry.total) : '未集計');
+      if (Number.isSafeInteger(entry?.gross)) amount.setAttribute('aria-label', '差引後合計 ' + amount.textContent);
+      balance.append(amount);
     }
-    const amount = element('strong', known ? yen(entry.total) : '未集計');
-    if (Number.isSafeInteger(entry?.gross)) amount.setAttribute('aria-label', '差引後合計 ' + amount.textContent);
-    balance.append(amount);
     sites.replaceChildren();
     sites.hidden = true;
     deductions.hidden = true;
