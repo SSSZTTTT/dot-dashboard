@@ -259,16 +259,18 @@ function progressView(record, summary, info) {
   info.append(log);
 }
 const completionWindow = 72 * 60 * 60 * 1000;
-const billingCards = new WeakMap();
-function showCurrentBilling(balance, now) {
-  const row = billingCards.get(balance);
+const monthlyCards = new WeakMap();
+function showCurrentBalance(balance, now) {
+  const row = monthlyCards.get(balance);
   const month = new Date(now + 9 * 3600000).toISOString().slice(0, 7);
   const entry = row.monthly.find(m => m.month === month && m.interim);
   const checked = row.billingCheckedAt;
-  const known = checked.startsWith(month) && Number.isSafeInteger(entry?.total);
+  const known = (checked === undefined || checked.startsWith(month)) && Number.isSafeInteger(entry?.total);
   balance.replaceChildren(element('span', '今月（' + Number(month.slice(5)) + '月）'));
-  if (known) balance.append(element('small', '月途中'));
-  balance.append(element('strong', known ? yen(entry.total) : '今月は未確認'));
+  if (known) balance.append(element('small', entry.reported ? '当時の報告額' : '月途中'));
+  const amount = element('strong', known ? yen(entry.total) : '今月は未確認');
+  if (known && Number.isSafeInteger(entry.gross)) amount.setAttribute('aria-label', '差引後合計 ' + amount.textContent);
+  balance.append(amount);
   if (checked) {
     const note = element('div', '最終確認 ');
     note.className = 'verified';
@@ -292,8 +294,8 @@ function expireBars() {
     summary.querySelectorAll('.stage,.meter,.check').forEach(node => node.remove());
     delete summary.dataset.until;
   }
-  for (const balance of document.querySelectorAll('#tasks .balance.billing')) {
-    nearest = Math.min(nearest, showCurrentBilling(balance, now));
+  for (const balance of document.querySelectorAll('#tasks .balance')) {
+    nearest = Math.min(nearest, showCurrentBalance(balance, now));
   }
   if (Number.isFinite(nearest)) expiryTimer = setTimeout(expireBars, Math.min(nearest - now, 2147483647));
 }
@@ -323,11 +325,8 @@ function card(row) {
     balance.className = 'balance';
     summary.classList.add('has-balance');
     summary.append(balance);
-    if (typeof row.billingCheckedAt === 'string') {
-      balance.classList.add('billing');
-      billingCards.set(balance, row);
-    }
-    info.append(monthlyPanel(row.monthly, billingCards.has(balance) ? null : balance));
+    monthlyCards.set(balance, row);
+    info.append(monthlyPanel(row.monthly));
   }
   if (finished) {
     status.textContent = '完了';
@@ -374,12 +373,11 @@ function appendRelated(info, row) {
   info.append(links);
 }
 const yen = value => value.toLocaleString('ja-JP') + '円';
-function monthlyPanel(months, balance) {
+function monthlyPanel(months) {
   const panel = element('section');
   panel.className = 'monthly';
   panel.setAttribute('aria-label', '月別集計');
   if (!months.length) {
-    balance?.append(element('span', '月別集計'), element('strong', '未集計'));
     const unavailable = element('div', '未集計（集計を取得できませんでした）');
     unavailable.className = 'amounts';
     panel.append(unavailable);
@@ -459,15 +457,6 @@ function monthlyPanel(months, balance) {
     month.value = key;
     const entry = entries.get(key);
     const known = Number.isSafeInteger(entry?.total);
-    if (balance) {
-      balance.replaceChildren(element('span', title.textContent));
-      if (entry?.interim || entry?.partial || entry?.reported) {
-        balance.append(element('small', entry.interim ? '月途中' : entry.partial ? '確認できた分' : '当時の報告額'));
-      }
-      const amount = element('strong', known ? yen(entry.total) : '未集計');
-      if (Number.isSafeInteger(entry?.gross)) amount.setAttribute('aria-label', '差引後合計 ' + amount.textContent);
-      balance.append(amount);
-    }
     sites.replaceChildren();
     sites.hidden = true;
     deductions.hidden = true;
@@ -482,7 +471,10 @@ function monthlyPanel(months, balance) {
     if ([entry.gross, entry.points, entry.vouchers, entry.refunds].every(Number.isSafeInteger)) {
       sites.hidden = false;
       if (entry.sites?.length) {
-        sites.append(element('h4', 'サイト別合計'));
+        const total = element('div');
+        const label = entry.interim ? '月途中' : entry.partial ? '確認できた分' : '';
+        total.append(element('div', '差引後合計' + (label ? '（' + label + '）' : '')), element('strong', yen(entry.total)));
+        sites.append(total, element('h4', 'サイト別合計'));
         for (const site of entry.sites) {
           const item = element('div');
           item.append(element('span', site.name), element('b', yen(site.total)));

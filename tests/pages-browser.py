@@ -29,7 +29,10 @@ fixture = {
 
 def check_related(page):
     page.evaluate("""data => {
+        window.origClock = Date.now;
+        Date.now = () => Date.parse('2027-03-01T00:00:00+09:00');
         const task = data.tasks[1];
+        task.billingCheckedAt = '';
         task.links = [{label:'集計表',url:'https://sample.example.test/one?a=2&b=3'},
                       {label:'参考',url:'https://sample.example.test/two'},
                       {label:'不可',url:'http://sample.example.test/'},
@@ -49,8 +52,8 @@ def check_related(page):
     assert cards.first.locator('.related,.monthly').count() == 0
     card = cards.nth(1)
     assert cards.first.locator('.balance').count() == 0
-    assert card.locator('.balance strong').inner_text() == '1,200円'
-    assert '2027年1月' in card.locator('.balance').inner_text()
+    assert card.locator('.balance strong').inner_text() == '今月は未確認'
+    assert '今月（3月）' in card.locator('.balance').inner_text()
     assert card.locator('.related').is_hidden()
     card.locator('summary').click()
     links = card.locator('.related a')
@@ -70,11 +73,11 @@ def check_related(page):
     previous.click()
     assert toggle.inner_text() == '2026年12月'
     assert amounts.locator('strong').inner_text() == '3,000円'
-    assert card.locator('.balance strong').inner_text() == '3,000円'
+    assert card.locator('.balance strong').inner_text() == '今月は未確認'
     following.click()
     following.click()
     assert following.is_disabled() and '未集計' in amounts.inner_text()
-    assert card.locator('.balance strong').inner_text() == '未集計'
+    assert card.locator('.balance strong').inner_text() == '今月は未確認'
     previous.click()
     toggle.click()
     assert year.is_visible() and month.is_visible()
@@ -94,6 +97,8 @@ def check_related(page):
     assert year.is_hidden()
     assert amounts.locator('strong').inner_text() == '1,200円'
     shop = cards.nth(2)
+    current = shop.locator('.balance').inner_text()
+    assert '今月（3月）' in current
     assert shop.locator('.balance strong').inner_text() == '1,600円'
     assert '月途中' in shop.locator('.balance').inner_text()
     assert shop.locator('.sites').is_hidden()
@@ -101,6 +106,7 @@ def check_related(page):
     assert shop.locator('.related').count() == 0
     totals = shop.locator('.amounts')
     assert shop.locator('.sites').is_visible() and totals.is_hidden()
+    assert shop.locator('.sites strong').inner_text() == '1,600円'
     assert shop.locator('.sites span').all_text_contents() == ['架空ショップA','架空ショップB']
     assert shop.locator('.sites b').all_text_contents() == ['1,100円','500円']
     shop.get_by_role('button', name='差引の内訳').click()
@@ -112,16 +118,16 @@ def check_related(page):
     shop.get_by_role('button', name='前月').click()
     assert '確認できた分' in totals.inner_text() and '月途中' not in totals.inner_text()
     assert shop.locator('.sites b').count() == 0
-    assert shop.locator('.balance strong').inner_text() == '1,300円'
+    assert shop.locator('.balance').inner_text() == current
     shop.locator('summary').click()
-    assert '確認できた分' in shop.locator('.balance').inner_text()
+    assert shop.locator('.balance').inner_text() == current
     assert shop.locator('.balance strong').is_visible()
     shop.locator('summary').click()
     assert totals.locator('b,strong').all_text_contents() == ['1,350円','−50円','0円','0円','1,300円']
     shop.get_by_role('button', name='前月').click()
     assert '差引前合計' not in totals.inner_text()
     assert shop.locator('.amounts strong').inner_text() == '0円'
-    assert shop.locator('.balance strong').inner_text() == '0円'
+    assert shop.locator('.balance').inner_text() == current
     assert shop.locator('.amounts b').count() == 0
     shop.get_by_role('button', name='前月').click()
     assert '未集計' in shop.locator('.amounts').inner_text()
@@ -130,6 +136,7 @@ def check_related(page):
     assert '確認できた分' in shop.locator('.amounts').inner_text()
     assert shop.locator('.amounts strong').inner_text() == '450円'
     assert shop.get_by_role('button', name='前月').is_disabled()
+    assert shop.locator('.balance').inner_text() == current
     assert toggle.inner_text() == '2027年1月'
     empty = cards.nth(3)
     empty.locator('summary').click()
@@ -144,8 +151,11 @@ def check_related(page):
     assert '未集計' in amounts.inner_text()
     assert links.first.is_visible()
     page.evaluate("""data => {
-        window.origClock = Date.now;
         Date.now = () => Date.parse('2027-01-31T14:59:00Z');
+        data.tasks[2].monthly = [
+            {month:'2027-01',total:0,interim:true,gross:0,points:0,vouchers:0,refunds:0},
+            {month:'2026-12',total:700,gross:700,points:0,vouchers:0,refunds:0,partial:true,
+             sites:[{name:'架空ショップC',total:700}]}];
         data.tasks[1].billingCheckedAt = '2027-01-31T19:00:00+09:00';
         data.tasks[1].monthly = [{month:'2027-01',total:0,interim:true,google:0,apple:0},
                                  {month:'2026-12',total:3000}];
@@ -155,6 +165,15 @@ def check_related(page):
     assert front.is_visible() and '今月（1月）' in front.inner_text()
     assert '月途中' in front.inner_text() and '01/31 19:00 JST' in front.inner_text()
     assert front.locator('strong').inner_text() == '0円'
+    assert shop.locator('.balance strong').inner_text() == '0円'
+    shop.locator('summary').click()
+    shop.get_by_role('button', name='年月を選択').click()
+    shop.get_by_label('集計年').select_option('2026')
+    shop.locator('.month-picker button').click()
+    assert shop.locator('.sites strong').inner_text() == '700円'
+    assert '確認できた分' in shop.locator('.sites').inner_text()
+    assert shop.locator('.balance strong').inner_text() == '0円'
+    assert page.evaluate('document.documentElement.scrollWidth === innerWidth')
     card.locator('summary').click()
     card.get_by_role('button', name='前月').click()
     assert '3,000円' in amounts.inner_text()
@@ -166,6 +185,8 @@ def check_related(page):
     }""")
     assert '今月（2月）' in front.inner_text() and '今月は未確認' in front.inner_text()
     assert '円' not in front.inner_text()
+    assert shop.locator('.balance strong').inner_text() == '今月は未確認'
+    assert shop.locator('.sites strong').inner_text() == '700円'
     page.evaluate("""data => {
         Date.now = window.origClock;
         delete window.origClock;
