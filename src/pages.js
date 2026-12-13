@@ -314,10 +314,90 @@ function card(row) {
   }
   if (tracked) progressView(row.progress, summary, info);
   if (!finished || row.checkedAt) info.append(runTimeline(row, tracked, finished));
+  appendRelated(info, row);
   details.append(summary, info);
   item.append(details);
   return item;
 }
+function appendRelated(info, row) {
+  const links = element('div');
+  links.className = 'related';
+  for (const link of row.links || []) {
+    let url;
+    try { url = new URL(link.url); } catch (_) { continue; }
+    if (url.protocol !== 'https:' || url.username || url.password || !link.label) continue;
+    const anchor = element('a', link.label);
+    anchor.href = url.href;
+    anchor.target = '_blank';
+    anchor.rel = 'noopener noreferrer';
+    anchor.referrerPolicy = 'no-referrer';
+    const arrow = element('span', '↗');
+    arrow.setAttribute('aria-hidden','true');
+    anchor.append(arrow);
+    links.append(anchor);
+  }
+  if (!links.childElementCount) return;
+  if (Array.isArray(row.monthly)) info.append(monthlyPanel(row.monthly));
+  links.prepend(element('h4', '関連リンク'));
+  info.append(links);
+}
+function monthlyPanel(months) {
+  const panel = element('section');
+  panel.className = 'monthly';
+  const heading = element('div');
+  heading.append(element('strong', '月別集計'));
+  const output = element('div');
+  output.className = 'amounts';
+  output.setAttribute('aria-live','polite');
+  panel.append(heading, output);
+  if (!months.length) {
+    output.textContent = '未集計（集計を取得できませんでした）';
+    return panel;
+  }
+  const year = element('select');
+  const month = element('select');
+  year.setAttribute('aria-label','集計年');
+  month.setAttribute('aria-label','集計月');
+  for (const y of new Set(months.map(m => m.month.slice(0,4)))) year.add(new Option(y + '年', y));
+  const controls = element('div');
+  controls.append(year, month);
+  heading.append(controls);
+  const initial = months.find(m => Number.isSafeInteger(m.total)) || months[0];
+  year.value = initial.month.slice(0,4);
+  const yen = value => value.toLocaleString('ja-JP') + '円';
+  function line(name, value, tag = 'b') {
+    const item = element('div');
+    item.append(element('span', name), element(tag, value));
+    output.append(item);
+  }
+  function render() {
+    const entry = months.find(m => m.month === month.value);
+    output.replaceChildren();
+    if (!Number.isSafeInteger(entry?.total)) {
+      line('合計', '未集計', 'strong');
+      return;
+    }
+    line('合計', yen(entry.total), 'strong');
+    for (const game of entry.games || []) line(game.name, yen(game.total));
+    if (Number.isSafeInteger(entry.google) && Number.isSafeInteger(entry.apple)) {
+      line('Google Play', yen(entry.google));
+      line('Apple', yen(entry.apple));
+    }
+  }
+  function changeYear(preferred) {
+    const entries = months.filter(m => m.month.startsWith(year.value + '-'));
+    month.replaceChildren();
+    for (const m of entries) month.add(new Option(Number(m.month.slice(5)) + '月', m.month));
+    const selected = entries.find(m => m.month === preferred) || entries.find(m => Number.isSafeInteger(m.total));
+    if (selected) month.value = selected.month;
+    render();
+  }
+  year.addEventListener('change', () => changeYear());
+  month.addEventListener('change', render);
+  changeYear(initial.month);
+  return panel;
+}
+
 function nextCheck(row, tracked) {
   const next = element('div');
   next.className = 'next';

@@ -216,6 +216,84 @@ function attachCardOrder_(tasks, rows) {
   }
 }
 
+// Only the private link table can select a source. No URL is fetched as a web request.
+function attachLinks_(tasks, rows) {
+  if (!['タスク名','表示名','URL','順番','集計'].every((v,i) => rows?.[0]?.[i] === v)) return;
+  const unique = new Map();
+  for (const task of tasks) unique.set(task.title, unique.has(task.title) ? null : task);
+  const links = [];
+  const sources = [];
+  for (const row of rows.slice(1)) {
+    const [name, label, url, raw, mode] = row.map(v => String(v ?? '').trim());
+    const task = unique.get(name);
+    if (!task || !label || label.length > 80 || taskText_(label) !== label ||
+        /[\r\n<>]/.test(label) || !url || url.length > 2048 ||
+        !/^https:\/\/(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}(?::\d{1,5})?(?:[/?#][^\s\\\x00-\x1f]*)?$/i.test(url)) continue;
+    const rank = /^\d{1,9}$/.test(raw) ? Number(raw) : Infinity;
+    links.push({task, label, url, rank});
+    if (mode === '月別集計') sources.push({task, url});
+  }
+  links.sort((a,b) => a.rank - b.rank);
+  for (const {task, label, url} of links) {
+    if (!task.links) task.links = [];
+    if (!task.links.some(link => link.url === url)) task.links.push({label, url});
+  }
+  if (sources.length !== 1) return;
+  const {task, url} = sources[0];
+  const id = /^https:\/\/docs\.google\.com\/spreadsheets\/d\/([\w-]{10,})\/edit#gid=\d+$/.exec(url)?.[1];
+  if (!id) return;
+  task.monthly = [];
+  try {
+    const result = Sheets.Spreadsheets.Values.batchGet(id, {
+      ranges: ["'月別集計'!A3", "'月別集計'!C4", "'月別集計'!A6:H7", "'月別集計'!A9:H"],
+      majorDimension: 'ROWS', valueRenderOption: 'UNFORMATTED_VALUE', dateTimeRenderOption: 'SERIAL_NUMBER'
+    });
+    const [period, check, headings, history] = result.valueRanges;
+    const today = new Date(Date.now() + 9 * 3600000).toISOString().slice(0,10);
+    const verified = /^最終確認：(\d{4}-\d\d-\d\d)$/.exec(check.values?.[0]?.[0])?.[1];
+    const coverage = /確認できたのは(\d{4})年(\d{1,2})月以降/.exec(period.values?.[0]?.[0]);
+    const start = coverage && coverage[1] + '-' + coverage[2].padStart(2,'0');
+    const [titles, header] = headings.values;
+    if (header[0] !== '年月' || header[7]?.replace(/\s/g,'') !== '全体合計') return;
+    const ready = verified && verified <= today && taskTime_(verified + ' 00:00') &&
+      start && taskTime_(start + '-01 00:00') && task.state === 'ok' && task.lastRunAt;
+    const months = new Map();
+    for (const row of history.values || []) {
+      const serial = row[0];
+      if (!Number.isInteger(serial) || serial < 1 || serial > 100000) continue;
+      const date = new Date((serial - 25569) * 86400000).toISOString();
+      const month = date.slice(0,7);
+      if (date.slice(8,10) !== '01' || month > today.slice(0,7)) continue;
+      // Never add duplicate rows together or infer a zero from an empty or unverified month.
+      const valid = ready && !months.has(month) && month >= start &&
+        month < verified.slice(0,7) && month < task.lastRunAt.slice(0,7);
+      months.set(month, valid ? monthSummary_(month, row, titles, header) : {month});
+    }
+    task.monthly = [...months.values()].sort((a,b) => b.month.localeCompare(a.month));
+  } catch (_) {
+    // Preserve links and let the card report the missing summary.
+  }
+}
+
+function monthSummary_(month, row, titles, header) {
+  if (!Number.isSafeInteger(row[7])) return {month};
+  const summary = {month, total:row[7]};
+  const games = [1,4].map(i => ({name:titles[i], total:row[i+2]}));
+  if (games.every(g => Number.isSafeInteger(g.total))) {
+    if (games[0].total + games[1].total !== summary.total) return {month};
+    if (games[0].name !== games[1].name && games.every((g,i) => typeof g.name === 'string' &&
+        g.name && g.name.length <= 32 && taskText_(g.name) === g.name && header[3*i+3] === g.name + '合計')) {
+      summary.games = games;
+    }
+  }
+  if ([1,4].every(i => header[i] === 'Apple' && header[i+1] === 'Google Play' &&
+      Number.isSafeInteger(row[i]) && Number.isSafeInteger(row[i+1]) && row[i]+row[i+1] === row[i+2])) {
+    summary.apple = row[1] + row[4];
+    summary.google = row[2] + row[5];
+  }
+  return summary;
+}
+
 function readDashboard_({sheetId, ranges}) {
   const expected = [['状態'], ['タスク名', '実行時刻・頻度', '次回実行予定（JST）', '最終起動記録（JST）'],
     ['直近実行結果'], ['結果確認日時（JST）']];
@@ -223,18 +301,17 @@ function readDashboard_({sheetId, ranges}) {
     ranges: ranges.concat(extra), majorDimension: 'ROWS', valueRenderOption: 'FORMATTED_VALUE'
   });
   const progressRanges = ["'進捗記録'!A4:H", "'段階設定'!A4:F"];
+  const cardRanges = [...progressRanges, "'カード設定'!A4:B"];
   let result;
-  try {
-    result = fetchRows([...progressRanges, "'カード設定'!A4:B"]);
-  } catch (_) {
-    // Older workbooks can lack one or both optional tabs.
+  for (const extra of [[...cardRanges, "'関連リンク'!A4:E"], cardRanges, progressRanges, ["'進捗記録'!A4:G"]]) {
     try {
-      result = fetchRows(progressRanges);
+      result = fetchRows(extra);
+      break;
     } catch (_) {
-      result = fetchRows(["'進捗記録'!A4:G"]);
+      // Legacy sheets may not have every optional tab.
     }
   }
-  if (![2, 3, 4].includes(result.valueRanges?.length - expected.length)) throw new Error('Unexpected response');
+  if (![2, 3, 4, 5].includes(result?.valueRanges?.length - expected.length)) throw new Error('Unexpected response');
   const meta = result.valueRanges[expected.length].values;
   const reflectedAt = taskTime_(String(meta?.[0]?.[0] || '').split(' 時点')[0]);
   const count = /^稼働中\s*(\d+)件/.exec(meta?.[1]?.[0] || '');
@@ -269,6 +346,7 @@ function readDashboard_({sheetId, ranges}) {
     result.valueRanges[expected.length + 2]?.values, completed);
   completed.sort((a, b) => b.progress.completedAt.localeCompare(a.progress.completedAt));
   attachCardOrder_([...tasks, ...completed], result.valueRanges[expected.length + 3]?.values);
+  attachLinks_([...tasks, ...completed], result.valueRanges[expected.length + 4]?.values);
   tasks.sort((a, b) => Number(b.review) - Number(a.review) ||
     (Date.parse(a.nextAt) || Infinity) - (Date.parse(b.nextAt) || Infinity));
   return {tasks, completed, reflectedAt, fetchedAt: new Date().toISOString(), progressComplete};

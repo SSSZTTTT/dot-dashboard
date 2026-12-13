@@ -68,8 +68,8 @@ test('Pages GAS authorizes one-time Google codes and expires, renews, and revoke
       reads++;
       assert.equal(id, 'synthetic-id');
       const ranges = ["'タスク一覧'!A6:A", "'タスク一覧'!C6:F", "'タスク一覧'!K6:K", "'タスク一覧'!M6:M", "'タスク一覧'!A2:A3", "'進捗記録'!A4:H", "'段階設定'!A4:F"];
-      if (!cardSettings && options.ranges.length === 8) throw new Error('No card settings tab');
-      if (cardSettings) ranges.push("'カード設定'!A4:B");
+      if (!cardSettings && options.ranges.length >= 8) throw new Error('No card settings tab');
+      if (cardSettings) ranges.push("'カード設定'!A4:B", "'関連リンク'!A4:E");
       assert.deepEqual([...options.ranges], ranges);
       return {valueRanges: [
         {values: [['状態'], ['停止'], ['有効'], [], ['有効'], ['有効']]},
@@ -84,7 +84,10 @@ test('Pages GAS authorizes one-time Google codes and expires, renews, and revoke
           ['架空 <script>', '配送', '国際輸送', '2026-12-11 14:30', '', '', '表示'],
           ['架空の予定', '作業', '進行中', '2026-12-11 09:30', '3', '5', '表示'],
           ['架空の予定', '作業', '更新なし', '2026-12-11 10:30']]},
-        {values: []}, ...(cardSettings ? [{values: cardSettings}] : [])
+        {values: []}, ...(cardSettings ? [{values: cardSettings}, {values: [
+          ['タスク名','表示名','URL','順番','集計'],
+          ['架空のイベント','案内','https://event.example.test/info',10]
+        ]}] : [])
       ]};
     }}}}
   });
@@ -136,6 +139,7 @@ test('Pages GAS authorizes one-time Google codes and expires, renews, and revoke
   assert.equal(tasks[1].progress.confirmed[0].done, 3);
   assert.equal(tasks[1].progress.confirmed[0].total, 5);
   assert.equal(tasks[2].progress, undefined);
+  assert.equal(tasks[2].links[0].url, 'https://event.example.test/info');
   assert.equal(tasks[0].title, '架空 <script>');
   assert.equal(tasks[0].nextAt, '2026-12-15T18:00:00+09:00');
   assert.equal(tasks[0].checkedAt, '2026-12-11T10:00:00+09:00');
@@ -187,13 +191,70 @@ test('Pages GAS authorizes one-time Google codes and expires, renews, and revoke
   assert.ok(!JSON.stringify(ranked).includes('非表示の設定'));
   cardSettings = null;
   const legacy = result(post({...resume, token: latestToken})).data;
-  assert.deepEqual(legacy.tasks, tasks);
+  assert.deepEqual(legacy.tasks, tasks.map(({links,...rest}) => rest));
   assert.ok(legacy.progressComplete);
   count = 4;
   assert.deepEqual(result(post({...resume, token: latestToken})), {ok: false, code: 'READ_FAILED'});
   assert.ok(result(post({action: 'logout', token: latestToken})).ok);
   assert.equal(result(post({...resume, token: latestToken})).code, 'AUTH_REQUIRED');
   assert.equal(sessions().length, 4);
+});
+
+test('Private links remain available across verified months, missing periods and read failures', () => {
+  let fail = false, reads = 0;
+  const head = ['年月','Apple','Google Play','作品甲合計','Apple','Google Play','作品乙合計','全体 合計'];
+  const day = Date.parse('2026-12-01T00:00:00Z') / 86400000 + 25569;
+  const values = [day, 100, 100, 200, 100, 100, 200, 400];
+  const older = [day-30, 100, 200, 300, 200, 100, 300, 600];
+  const history = [older, values, [day+31,0,0,0,0,0,0,0], [day-61,0,0,0,0,0,0,0]];
+  let verified = '最終確認：2027-01-02';
+  const ctx = vm.createContext({
+    Date: class extends Date { static now() { return Date.parse('2027-01-03T00:00:00Z'); } },
+    Sheets:{Spreadsheets:{Values:{batchGet(id, options) {
+      reads++;
+      assert.equal(id, 'sample-workbook');
+      assert.deepEqual([...options.ranges], ["'月別集計'!A3","'月別集計'!C4","'月別集計'!A6:H7","'月別集計'!A9:H"]);
+      if (fail) throw Error('unavailable');
+      return {valueRanges:[{values:[['確認できたのは2026年11月以降']]},{values:[[verified]]},
+        {values:[['','作品甲','','','作品乙'],head]},{values:history}]};
+    }}}}
+  });
+  vm.runInContext(readFileSync(new URL('../gas-pages/Read.gs', import.meta.url), 'utf8'), ctx);
+  const config = [['タスク名','表示名','URL','順番','集計'],
+    ['例','案内','https://sample.example.test/a',20],
+    ['例','表','https://docs.google.com/spreadsheets/d/sample-workbook/edit#gid=42',10,'月別集計'],
+    ['例','重複','https://sample.example.test/a',30],
+    ['例','危険','javascript:void(0)'], ['例','無効','http://sample.example.test'],
+    ['例','認証','https://name@host'], ['停止','除外','https://example.test/']];
+  function run(state='ok') {
+    const row = {title:'例', lastRunAt:'2027-01-02T03:00:00+09:00', state};
+    const other = {title:'他'};
+    ctx.attachLinks_([row,other],config);
+    assert.equal(other.links,undefined);
+    assert.deepEqual(Array.from(row.links,l => l.label), ['表','案内']);
+    return JSON.parse(JSON.stringify(row.monthly));
+  }
+  assert.ok(run('failed').every(entry => entry.total === undefined));
+  assert.equal(reads,1);
+  const entries = run();
+  assert.deepEqual(entries.map(e => e.month),['2027-01','2026-12','2026-11','2026-10']);
+  assert.deepEqual(entries.map(e => e.total),[undefined,400,600,undefined]);
+  assert.deepEqual(entries[1],{month:'2026-12',total:400,apple:200,google:200,
+    games:[{name:'作品甲',total:200},{name:'作品乙',total:200}]});
+  values[1] = '';
+  assert.equal(run()[1].apple,undefined);
+  assert.equal(run()[1].total,400);
+  values[7] = 0;
+  assert.equal(run()[1].total,undefined);
+  values[7] = 400;
+  history.push(values);
+  assert.equal(run()[1].total,undefined);
+  history.pop();
+  verified = '最終確認：2026-12-31';
+  assert.equal(run()[1].total,undefined);
+  assert.equal(run()[2].total,600);
+  fail = true;
+  assert.deepEqual(run(),[]);
 });
 
 test('Card ranks ignore ambiguous and invalid rows and preserve ties', () => {

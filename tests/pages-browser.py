@@ -27,6 +27,53 @@ fixture = {
                             'at': '2026-12-11T07:00:00+09:00', 'confirmed': []}}]
 }
 
+def check_related(page):
+    page.evaluate("""data => {
+        const task = data.tasks[1];
+        task.links = [{label:'集計表',url:'https://sample.example.test/one?a=2&b=3'},
+                      {label:'参考',url:'https://sample.example.test/two'},
+                      {label:'不可',url:'http://sample.example.test/'},
+                      {label:'不可',url:'javascript:void(0)'}];
+        task.monthly = [{month:'2027-02'},{month:'2027-01',total:1200,google:600,apple:600,
+            games:[{name:'作品甲',total:700},{name:'作品乙',total:500}]},
+            {month:'2026-12',total:3000,google:2000,apple:1000},{month:'2026-11'}];
+        showDashboard(data);
+    }""", fixture)
+    cards = page.locator('#tasks > ul > li')
+    assert cards.first.locator('.related,.monthly').count() == 0
+    card = cards.nth(1)
+    assert card.locator('.related').is_hidden()
+    card.locator('summary').click()
+    links = card.locator('.related a')
+    assert links.count() == 2
+    assert links.first.get_attribute('href') == 'https://sample.example.test/one?a=2&b=3'
+    assert links.evaluate_all("""links => links.every(a => a.protocol==='https:' && a.target==='_blank'
+        && a.relList.contains('noopener') && a.relList.contains('noreferrer') && a.referrerPolicy==='no-referrer')""")
+    year = card.get_by_label('集計年')
+    month = card.get_by_label('集計月')
+    amounts = card.locator('.amounts')
+    assert month.input_value() == '2027-01'
+    assert amounts.locator('strong,b').all_text_contents() == ['1,200円','700円','500円','600円','600円']
+    assert page.evaluate('document.documentElement.scrollWidth === innerWidth')
+    year.select_option('2026')
+    assert month.input_value() == '2026-12'
+    assert amounts.locator('strong,b').all_text_contents() == ['3,000円','2,000円','1,000円']
+    month.select_option('2026-11')
+    assert '未集計' in amounts.inner_text() and '円' not in amounts.inner_text()
+    year.select_option('2027')
+    assert amounts.locator('strong').inner_text() == '1,200円'
+    page.evaluate("""data => {
+        data.tasks[1].monthly = [];
+        data.tasks[1].links = [{label:'集計表',url:'https://sample.example.test/one'}];
+        showDashboard(data);
+    }""", fixture)
+    card.locator('summary').click()
+    assert '未集計' in amounts.inner_text()
+    assert links.first.is_visible()
+    assert page.evaluate('document.documentElement.scrollWidth === innerWidth')
+    page.evaluate('data => showDashboard(data)', fixture)
+
+
 def check_card_grid(page):
     page.evaluate("""data => {
         const shipment = data.tasks[0];
@@ -105,6 +152,7 @@ with sync_playwright() as playwright:
     desktop.route(origin + '/', lambda route: route.fulfill(content_type='text/html', path=pages / 'index.html'))
     desktop.route(origin + '/config.js', lambda route: route.fulfill(content_type='application/javascript', body=''))
     desktop.goto(origin + '/')
+    check_related(desktop)
     check_card_grid(desktop)
     desktop.close()
     for width in (320, 390, 430):
@@ -149,6 +197,7 @@ with sync_playwright() as playwright:
             assert page.goto(origin + '/').ok
             assert page.locator('#mode').count() == 0
             assert page.locator('#dashboard').is_hidden()
+            assert page.locator('.related,.monthly').count() == 0
             assert '架空の要対応' not in page.content()
             if account == 'unconfigured':
                 assert '接続設定が完了していません' in page.locator('#message').inner_text()
@@ -219,6 +268,9 @@ with sync_playwright() as playwright:
                         assert second.goto(origin + '/').ok
                         second.locator('#dashboard').wait_for(state='visible')
                         assert calls[-1] == 'resume'
+                        before = calls.copy()
+                        check_related(page)
+                        assert calls == before
                         # Exercise the same delivery card across checks without changing its milestone.
                         for outcome in ('更新なし', '取得失敗', '要確認', '未確認'):
                             row = fixture['tasks'][0]
@@ -338,6 +390,7 @@ with sync_playwright() as playwright:
                         assert 'logout' in calls
                         page.locator('#dashboard').wait_for(state='hidden')
                         assert page.locator('#tasks h3').count() == 0
+                        assert page.locator('.related,.monthly').count() == 0
                         assert page.reload().ok
                         page.get_by_text('Google アカウントで本人確認してください。').wait_for()
                         assert page.locator('#dashboard').is_hidden()
