@@ -10,6 +10,8 @@
 <style>
 :root{color-scheme:dark;--bg:#050608;--card:#101216;--line:#25292f;--text:#f5f7ff;--sub:#a0a9b9;--blue:#69aaff;--accent:#388aff;--amber:#ffbd66;--red:#ff8686}
 *{box-sizing:border-box}
+html,body,button,summary,a,select{touch-action:manipulation}
+@media(min-width:700px){html{overflow-y:scroll}}
 [hidden]{display:none!important}
 body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI","Hiragino Sans","Yu Gothic UI",sans-serif;font-variant-numeric:tabular-nums}
 main{max-width:1136px;margin:auto;padding:clamp(14px,3vw,32px) clamp(12px,3vw,28px) 54px}
@@ -62,15 +64,20 @@ h3{font-size:14px;line-height:1.5;font-weight:600;overflow-wrap:anywhere}
 details[open]>summary .chev{transform:rotate(180deg)}
 .completed{margin-top:16px;background:transparent;padding:0 8px}
 .completed>summary{display:flex;align-items:center;justify-content:space-between;color:var(--sub);font-size:13px;font-weight:600;margin:0 -8px}
-.completed>ul{padding-bottom:8px}
+.completed>ul{--bottom:8px;padding-bottom:8px}
 /* Two 325px columns and their 10px gutter. Leave single-column cards at natural height. */
 #tasks,.completed{container-type:inline-size}
 @container (min-width:660px){
   #tasks ul{grid-auto-rows:minmax(92px,auto);align-items:stretch}
   #tasks ul>li{display:grid;grid-template-columns:minmax(0,1fr)}
-  #tasks ul>li:has(.meter),#tasks ul>li:has(>details[open]){grid-row:span 2}
-  #tasks ul>li:has(>details[open] .meter){grid-row:span 4}
+  #tasks ul>li:has(.meter){grid-row:span 2}
   #tasks li>details:not([open])>summary{min-height:100%;align-content:center}
+  /* The grid places closed cards. Expanded content extends below its slot. */
+  #tasks ul.packed{grid-auto-rows:92px;padding-bottom:calc(var(--bottom,0px) + var(--tail,0px))}
+  #tasks ul.packed>li{display:block;min-height:0}
+  #tasks ul.packed>li>details{position:relative;top:var(--push,0px)}
+  #tasks ul.packed>li>details>summary{min-height:90px;align-content:center}
+  #tasks ul.packed>li:has(.meter)>details>summary{min-height:192px}
 }
 .state[data-tone=done]{margin-left:auto;background:#102d39;color:#8de3fa}
 .statusline .chev{width:15px;margin-top:1px;color:var(--sub)}
@@ -297,6 +304,7 @@ function loadGoogle() {
   });
 }
 function resetView() {
+  cardSizes?.disconnect();
   clearTimeout(expiryTimer);
   dashboard.hidden = true;
   clear.hidden = true;
@@ -648,6 +656,30 @@ function runTimeline(row, tracked, finished) {
   }
   return timeline;
 }
+// Preserve the grid's column assignments, including two-row progress cards.
+// Measure unshifted slots so offsets never accumulate between resize events.
+function positionCards(list) {
+  if (!list.childElementCount || list.clientWidth < 660) return;
+  const shifts = new Map();
+  let base = -Infinity, bottom = -Infinity;
+  const positions = Array.from(list.children, slot => {
+    const card = slot.firstElementChild;
+    const {x, bottom:end, height} = slot.getBoundingClientRect();
+    const shift = shifts.get(x) || 0;
+    const extra = Math.max(0, card.getBoundingClientRect().height - height);
+    shifts.set(x, shift + extra);
+    base = Math.max(base, end);
+    bottom = Math.max(bottom, end + shift + extra);
+    return [card, shift];
+  });
+  for (const [card, shift] of positions) card.style.setProperty('--push', shift + 'px');
+  list.style.setProperty('--tail', (bottom - base) + 'px');
+}
+const cardSizes = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(entries => {
+  const lists = new Set(entries.map(entry => entry.target.closest('ul')));
+  for (const list of lists) if (list?.isConnected) positionCards(list);
+});
+
 // Stable sort after filtering so ties retain each view's original order.
 function orderedCards(rows) {
   const rank = row => Number.isSafeInteger(row.order) && row.order >= 0 ? row.order : Infinity;
@@ -674,6 +706,7 @@ function showDashboard(data) {
     const empty = element('p', key === 'progress' ? '進捗記録に表示できる項目がありません。' : '該当するタスクはありません。');
     empty.className = 'empty';
     const container = document.getElementById('tasks');
+    cardSizes?.disconnect();
     container.replaceChildren(rows.length ? list : empty);
     if (key === 'all' && data.completed?.length) {
       const section = element('details');
@@ -686,6 +719,13 @@ function showDashboard(data) {
       container.append(section);
     }
     expireBars();
+    if (cardSizes) for (const grid of container.querySelectorAll('ul')) {
+      grid.classList.add('packed');
+      for (const slot of grid.children) {
+        cardSizes.observe(slot);
+        cardSizes.observe(slot.firstElementChild);
+      }
+    }
   }
   for (const [key, label, rows] of groups) {
     const button = element('button', label + ' ');
