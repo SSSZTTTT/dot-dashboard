@@ -218,7 +218,7 @@ summary>.memo-line b{flex:1 1 86px;min-width:0;white-space:nowrap;overflow:hidde
   summary{padding:10px 12px}
 }
 @media(max-width:365px){.facts{font-size:11px;gap:4px 8px}.facts time{margin-left:4px}.run time{font-size:11px}.note{font-size:10px}}
-.highlights .recent-changes{padding:0 10px}.recent-layout{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;gap:8px}.recent-layout details{min-width:0}.recent-layout summary{display:flex;align-items:center;justify-content:space-between;gap:5px;min-height:44px;color:var(--blue);font-size:12px;font-weight:600;list-style:none}.recent-layout summary::-webkit-details-marker{display:none}.recent-layout summary svg{transform:none;flex:none}.recent-layout details[open] summary svg{transform:rotate(180deg)}.recent-entries{padding-bottom:5px}.highlights button.recent-read{width:auto;align-self:start;min-height:44px;padding:0 5px;white-space:nowrap;font-size:12px;color:#a8d3ff;text-decoration:underline;text-underline-offset:3px}.recent-layout summary:focus-visible,.highlights button.recent-read:focus-visible{outline:2px solid var(--blue);outline-offset:-2px}
+.highlights .recent-changes{padding:0 10px}.recent-layout,.recent-layout details{width:100%;min-width:0}.recent-layout summary{display:flex;align-items:center;justify-content:space-between;gap:5px;min-height:44px;color:var(--blue);font-size:12px;font-weight:600;list-style:none}.recent-layout summary::-webkit-details-marker{display:none}.recent-layout summary svg{transform:none;flex:none}.recent-layout details[open] summary svg{transform:rotate(180deg)}.recent-actions{display:flex;justify-content:flex-end;border-top:1px solid var(--line)}.highlights button.recent-read{width:auto;min-height:44px;padding:0 8px;white-space:nowrap;font-size:12px;color:#a8d3ff;text-decoration:underline;text-underline-offset:3px}.recent-layout summary:focus-visible,.highlights button.recent-read:focus-visible{outline:2px solid var(--blue);outline-offset:-2px}
 </style>
 </head>
 <body>
@@ -1238,7 +1238,8 @@ function setupHighlights(container, data, targets, recent) {
     const content = element('div');
     content.className = 'recent-entries';
     addEntries(content, updated);
-    details.append(summary, content);
+    const actions = element('div');
+    actions.className = 'recent-actions';
     const mark = element('button','既読にする');
     mark.type = 'button';
     mark.className = 'recent-read';
@@ -1249,7 +1250,9 @@ function setupHighlights(container, data, targets, recent) {
       const selected = filters.querySelector('[aria-pressed="true"]');
       selected?.focus({preventScroll:true});
     });
-    layout.append(details,mark);
+    actions.append(mark);
+    details.append(summary, content, actions);
+    layout.append(details);
     section.append(layout);
     box.append(section);
   }
