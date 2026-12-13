@@ -36,16 +36,34 @@ const BASE_STEPS_ = new Map([
   ['配送', ['受付', '発送済み', '輸送中', '国際輸送', '日本到着', '通関中', '通関完了', '国内配送', '配達中', '配達完了']],
   ['作業', ['未着手', '進行中', '確認待ち', '完了']]
 ]);
-const CHECKS_ = ['保留', '要確認', '更新なし', '取得失敗', '中止'];
+const CHECKS_ = ['保留', '要確認', '要対応', '更新なし', '取得失敗', '中止'];
+
+// A supplied ID is authoritative, even when a different card now owns the old name.
+function taskLookup_(tasks, byId = new Map()) {
+  const names = new Map();
+  const available = new Set(tasks);
+  for (const task of tasks) names.set(task.title, names.has(task.title) ? null : task);
+  return (name, id) => {
+    const key = String(id ?? '').trim();
+    if (!key) return names.get(String(name ?? '').trim());
+    const task = byId.get(key);
+    return available.has(task) ? task : undefined;
+  };
+}
+
+function rowId_(rows, row, index) {
+  return rows[0][index] === 'タスクID' ? String(row[index] ?? '').trim() : '';
+}
 
 // Validate each task independently. Keys and aliases stay on the server.
-function taskPaths_(rows) {
+function taskPaths_(rows, lookup) {
   const paths = new Map();
   const header = ['タスク名', '区分', '順番', '段階キー', '表示名', '対応する進捗'];
   if (!header.every((name, i) => rows?.[0]?.[i] === name)) return paths;
   const groups = new Map();
   for (const row of rows.slice(1)) {
-    const [name, kind, order, key, label, raw = ''] = row.map(v => String(v ?? '').trim());
+    const [title, kind, order, key, label, raw = ''] = row.map(v => String(v ?? '').trim());
+    const name = lookup(title, rowId_(rows,row,6));
     if (!name) continue;
     if (!groups.has(name)) groups.set(name, []);
     groups.get(name).push({kind, order, key, label, raw});
@@ -83,10 +101,9 @@ function terminalStage_(kind, stage) {
   return (kind === '配送' && stage === '配達完了') || (kind === '作業' && stage === '完了');
 }
 
-function attachProgress_(tasks, rows, definitions, completed = []) {
+function attachProgress_(tasks, rows, definitions, completed = [], byId = new Map(), milestones) {
   const header = ['タスク名', '区分', '進捗', '記録日時（JST）', '完了数（任意）', '総数（任意）', 'バー表示'];
   if (!header.every((key, i) => rows?.[0]?.[i] === key)) return false;
-  const paths = taskPaths_(definitions);
   const withKeys = rows[0][7] === '段階キー';
   let valid = true;
   const history = new Map();
@@ -96,20 +113,26 @@ function attachProgress_(tasks, rows, definitions, completed = []) {
   const inactive = new Set();
   for (const row of rows.slice(1)) {
     const name = String(row[0] ?? '').trim();
+    const id = rowId_(rows,row,8);
+    if (id && byId.has(id)) continue;
     if (name && !byName.has(name) && name === taskText_(name) && row[6] === '表示') {
       const task = {title: name};
       inactive.add(task);
       byName.set(name, task);
+      if (id) byId.set(id, task);
     }
   }
+  const lookup = taskLookup_([...tasks,...inactive],byId);
+  const paths = taskPaths_(definitions,lookup);
   for (const row of rows.slice(1)) {
     if (!row.some(v => String(v ?? '').trim())) continue;
     const [name, kind, stage, stamp, done = '', total = '', decision = '', key = ''] = row.map(v => String(v ?? '').trim());
-    if (!byName.has(name) && name) continue; // archived task
-    const task = byName.get(name);
+    const id = rowId_(rows,row,8);
+    const task = lookup(name,id);
+    if (!task && (id || (name && !byName.has(name)))) continue;
     const at = taskTime_(stamp);
     const counted = done !== '' || total !== '';
-    const path = paths.get(name);
+    const path = paths.get(task);
     const position = path?.kind === kind ? (key ? path.keys.get(key) : path.aliases.get(stage)) : undefined;
     // C explicitly confirms completion. A key or the last position alone never does.
     const terminal = terminalStage_(kind, stage);
@@ -138,7 +161,7 @@ function attachProgress_(tasks, rows, definitions, completed = []) {
     let completedAt = '';
     let start = 0;
     let visible = false;
-    const path = paths.get(task.title);
+    const path = paths.get(task);
     for (const [index, event] of events.entries()) {
       if (event.kind !== latest.kind || event.stage === '中止') {
         visible = false;
@@ -169,7 +192,8 @@ function attachProgress_(tasks, rows, definitions, completed = []) {
       confirmed.push(event);
     }
     if (inactive.has(task) && (!visible || !completedAt)) continue;
-    if (['要確認', '取得失敗'].includes(latest.stage)) task.review = true;
+    if (['要確認', '要対応', '取得失敗'].includes(latest.stage)) task.review = true;
+    if (!completedAt && ['要確認','要対応'].includes(latest.stage)) task.action = latest.stage;
     if (visible) {
       const custom = path?.kind === latest.kind && confirmed.every(e => e.position !== undefined);
       const present = event => {
@@ -181,12 +205,21 @@ function attachProgress_(tasks, rows, definitions, completed = []) {
       const current = custom || latest.stage ? latest : usable[usable.length - 1];
       if (!current) { valid = false; continue; }
       task.progress = {...present(current), visible, confirmed: usable.slice(-10).map(present)};
+      if (milestones && latest.kind === '配送' && usable.length) {
+        const last = usable[usable.length - 1];
+        const sequence = custom ? [...path.keys.keys()] : BASE_STEPS_.get('配送');
+        const index = custom ? last.position : sequence.indexOf(last.stage);
+        if (index >= 0) milestones.set(task, [sequence,index]);
+      }
       if (custom) task.progress.steps = path.labels;
       if (completedAt) {
         task.progress.completedAt = completedAt;
         task.progress.history = events.slice(start).filter(e => custom || e.stage).slice(-10)
           .map(e => ({stage: present(e).stage, at: e.at}));
-        if (inactive.has(task)) completed.push({title: task.title, progress: task.progress});
+        if (inactive.has(task)) {
+          delete task.review;
+          completed.push(task);
+        }
         else {
           task.nextAt = '';
           task.waiting = false;
@@ -199,13 +232,13 @@ function attachProgress_(tasks, rows, definitions, completed = []) {
 }
 
 // Send only relative ranks for uniquely matched active cards.
-function attachCardOrder_(tasks, rows) {
+function attachCardOrder_(tasks, rows, byId) {
   if (rows?.[0]?.[0] !== 'タスク名' || rows[0][1] !== '表示順') return;
-  const unique = new Map();
-  for (const task of tasks) unique.set(task.title, unique.has(task.title) ? null : task);
+  const lookup = taskLookup_(tasks, byId);
   const ranks = new Map();
-  for (const [name, value] of rows.slice(1)) {
-    const task = unique.get(String(name ?? '').trim());
+  for (const row of rows.slice(1)) {
+    const [name,value] = row;
+    const task = lookup(name,rowId_(rows,row,2));
     if (!task) continue;
     const raw = String(value ?? '').trim();
     const rank = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(raw) ? Number(raw) : NaN;
@@ -223,12 +256,13 @@ function safeReference_(url) {
 }
 
 // Attach only display fields. IDs, sort keys and unmatched parent names stay on the server.
-function attachMemos_(tasks, rows, now) {
+function attachMemos_(tasks, rows, now, byId) {
   const headers = ['メモID','紐づけ先タスク名','見出し','本文','表示期限（JST）','参照URL','状態','並び順'];
   if (!headers.every((name,i) => rows?.[0]?.[i] === name ||
       (i === 3 && rows[0][i] === '短い本文') || (i === 4 && rows[0][i] === '表示期限'))) return [];
   const seen = new Set();
   const pending = [];
+  const lookup = taskLookup_(tasks, byId);
   for (const row of rows.slice(1)) {
     const [id, parent, heading, body, deadline, url, state, raw] = row.map(v => String(v ?? '').trim());
     if (state !== '表示' || !id || seen.has(id) || (!heading && !body)) continue;
@@ -241,14 +275,12 @@ function attachMemos_(tasks, rows, now) {
     if (safeReference_(url)) memo.url = url;
     seen.add(id);
     const order = raw && Number.isFinite(Number(raw)) ? Number(raw) : Infinity;
-    pending.push({memo, parent, order});
+    pending.push({memo, task:lookup(parent,rowId_(rows,row,8)), order});
   }
   const standalone = [];
-  for (const {memo,parent} of pending.sort((a,b) => a.order - b.order)) {
-    const matches = parent ? tasks.filter(t => t.title === parent) : [];
-    if (matches.length !== 1) standalone.push(memo);
+  for (const {memo,task} of pending.sort((a,b) => a.order - b.order)) {
+    if (!task || !tasks.includes(task)) standalone.push(memo);
     else {
-      const task = matches[0];
       if (!task.memos) task.memos = [];
       task.memos.push(memo);
     }
@@ -257,15 +289,14 @@ function attachMemos_(tasks, rows, now) {
 }
 
 // Only the private link table can select a source. No URL is fetched as a web request.
-function attachLinks_(tasks, rows) {
+function attachLinks_(tasks, rows, byId) {
   if (!['タスク名','表示名','URL','順番','集計'].every((v,i) => rows?.[0]?.[i] === v)) return;
-  const unique = new Map();
-  for (const task of tasks) unique.set(task.title, unique.has(task.title) ? null : task);
+  const lookup = taskLookup_(tasks, byId);
   const links = [];
   const sources = [];
   for (const row of rows.slice(1)) {
     const [name, label, url, raw, mode] = row.map(v => String(v ?? '').trim());
-    const task = unique.get(name);
+    const task = lookup(name,rowId_(rows,row,5));
     if (!task || !label || label.length > 80 || taskText_(label) !== label ||
         /[\r\n<>]/.test(label) || !safeReference_(url)) continue;
     const rank = /^\d{1,9}$/.test(raw) ? Number(raw) : Infinity;
@@ -450,18 +481,41 @@ function shoppingMonths_(amounts, reports, current) {
   return months;
 }
 
-function readDashboard_({sheetId, ranges, shoppingId}) {
+// A separate HMAC domain prevents guessing small amounts from browser storage.
+function comparisonFields_(tasks, milestones, hasLinks, now, secret) {
+  const month = new Date(now + 9 * 3600000).toISOString().slice(0,7);
+  for (const task of tasks) {
+    if (!task.key) continue;
+    const digest = (...values) => signPagesValue_(['dashboard-compare-v1',task.key,...values], {secret});
+    const fields = {};
+    if (milestones.has(task)) {
+      const [sequence,index] = milestones.get(task);
+      const steps = sequence.slice(0,index + 1).map(step => digest('step',step));
+      fields.stage = steps.pop();
+      fields.earlier = steps;
+    }
+    const entry = task.monthly?.find(m => m.month === month && m.interim && !m.reported);
+    if (Number.isSafeInteger(entry?.total)) {
+      fields.period = digest('month',month);
+      fields.amount = digest('amount',month,entry.total);
+    }
+    if (hasLinks) fields.links = (task.links || []).map(link => digest('link',link.url));
+    task.comparison = fields;
+  }
+}
+
+function readDashboard_({sheetId, ranges, shoppingId}, secret) {
   const expected = [['状態'], ['タスク名', '実行時刻・頻度', '次回実行予定（JST）', '最終起動記録（JST）'],
     ['直近実行結果'], ['結果確認日時（JST）']];
   const fetchRows = extra => Sheets.Spreadsheets.Values.batchGet(sheetId, {
     ranges: ranges.concat(extra, "'タスク一覧'!J6:J"), majorDimension: 'ROWS', valueRenderOption: 'FORMATTED_VALUE'
   });
-  const progressRanges = ["'進捗記録'!A4:H", "'段階設定'!A4:F"];
-  const cardRanges = [...progressRanges, "'カード設定'!A4:B"];
-  const linkRanges = [...cardRanges, "'関連リンク'!A4:E"];
+  const progressRanges = ["'進捗記録'!A4:I", "'段階設定'!A4:G"];
+  const cardRanges = [...progressRanges, "'カード設定'!A4:C"];
+  const linkRanges = [...cardRanges, "'関連リンク'!A4:F"];
   const monthlyRanges = [...linkRanges, "'月次結果'!A3:C"];
   let result;
-  for (const extra of [[...monthlyRanges, "'ダッシュボードメモ'!A1:H"], monthlyRanges, linkRanges, cardRanges, progressRanges, ["'進捗記録'!A4:G"]]) {
+  for (const extra of [[...monthlyRanges, "'ダッシュボードメモ'!A1:I"], monthlyRanges, linkRanges, cardRanges, progressRanges, ["'進捗記録'!A4:G"]]) {
     try {
       result = fetchRows(extra);
       break;
@@ -508,13 +562,17 @@ function readDashboard_({sheetId, ranges, shoppingId}) {
       'dot-card-v1:' + id, Utilities.Charset.UTF_8));
   }
   const completed = [];
+  const milestones = new Map();
   const progressComplete = attachProgress_(tasks, result.valueRanges[expected.length + 1].values,
-    result.valueRanges[expected.length + 2]?.values, completed);
+    result.valueRanges[expected.length + 2]?.values, completed, byId, milestones);
   completed.sort((a, b) => b.progress.completedAt.localeCompare(a.progress.completedAt));
-  attachCardOrder_([...tasks, ...completed], result.valueRanges[expected.length + 3]?.values);
-  attachLinks_([...tasks, ...completed], result.valueRanges[expected.length + 4]?.values);
+  attachCardOrder_([...tasks, ...completed], result.valueRanges[expected.length + 3]?.values, byId);
+  const linkRows = result.valueRanges[expected.length + 4]?.values;
+  attachLinks_([...tasks, ...completed], linkRows, byId);
   attachMonthlyResults_(tasks, result.valueRanges[expected.length + 5]?.values, Date.now(), shoppingId);
-  const memos = attachMemos_(tasks, result.valueRanges[expected.length + 6]?.values, Date.now());
+  const memos = attachMemos_(tasks, result.valueRanges[expected.length + 6]?.values, Date.now(), byId);
+  const hasLinks = ['タスク名','表示名','URL','順番','集計'].every((v,i) => linkRows?.[0]?.[i] === v);
+  if (secret) comparisonFields_(tasks, progressComplete ? milestones : new Map(), hasLinks, Date.now(), secret);
   tasks.sort((a, b) => Number(b.review) - Number(a.review) ||
     (Date.parse(a.nextAt) || Infinity) - (Date.parse(b.nextAt) || Infinity));
   return {tasks, completed, memos, reflectedAt, fetchedAt: new Date().toISOString(), progressComplete};

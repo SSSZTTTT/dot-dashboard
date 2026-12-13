@@ -46,6 +46,16 @@ nav button[aria-pressed=true]{color:var(--blue)}
 nav button[aria-pressed=true]::after{content:'';position:absolute;bottom:-1px;left:5px;right:5px;height:3px;background:var(--accent);border-radius:6px}
 nav button[data-key=review]:not([aria-pressed=true]) b{color:var(--amber)}
 #tasks ul{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,325px),1fr));gap:10px;align-items:start}
+.highlights:empty{display:none}
+.highlights{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,380px),1fr));gap:10px;margin-bottom:10px}
+.highlights section{min-width:0;border-radius:13px;background:#0e1827;border:1px solid #253a58;padding:10px 13px 4px}
+.highlights h2{color:var(--blue);font-size:12px;font-weight:600}
+.highlights button{display:flex;align-items:center;width:100%;gap:8px;font-size:13px;text-align:left}
+.highlights button+button{border-top:1px solid #21314a}
+.highlights button span{flex:1;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.highlights button b{font-size:12px;font-weight:500;color:#a8d3ff;max-width:56%}
+.highlights .urgent b{color:var(--amber)}
+.highlights svg{transform:rotate(-90deg);width:14px;color:var(--sub)}
 details{background:var(--card);border:1px solid var(--line);border-radius:13px;overflow:hidden}
 details[open]{border-color:#31558b}
 summary{display:block;list-style:none;padding:12px 13px}

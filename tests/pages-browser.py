@@ -91,7 +91,81 @@ def check_memos(page):
     page.evaluate('Date.now = window.beforeMemos')
     page.evaluate('data => showDashboard(data)', fixture)
 
+def check_highlights(page):
+    page.evaluate("""data => {
+        window.clockBefore = Date.now;
+        window.summaryNow = Date.parse('2028-03-01T09:00:00+09:00');
+        Date.now = () => window.summaryNow;
+        const [first,second,third,fourth] = data.tasks;
+        second.action = '要確認';
+        third.memos = [{heading:'対象の期限',deadline:'2028-03-01T09:00:00+09:00'}];
+        fourth.cancelled = true;
+        fourth.action = '要対応';
+        first.progress.stage = '取得失敗';
+        data.tasks[4].progress.stage = '更新なし';
+        data.memos = [{heading:'単独期限',deadline:'2028-03-06T09:00:00+09:00'},
+            {heading:'範囲外',deadline:'2028-03-06T09:02:00+09:00'}];
+        showDashboard(data);
+    }""",fixture)
+    group = page.locator('.urgent')
+    assert group.locator('button span').all_text_contents() == ['対象の期限','単独期限',fixture['tasks'][1]['title']]
+    group.locator('button').first.click()
+    assert page.locator('#tasks > ul details[open] h3').inner_text() == fixture['tasks'][2]['title']
+    group.locator('button').nth(1).click()
+    assert page.locator('#memos .memo:focus').count() == 1
+    page.evaluate("window.summaryNow += 60000; document.dispatchEvent(new Event('visibilitychange'))")
+    assert group.locator('button').count() == 2
+    page.evaluate("window.summaryNow += 60000; document.dispatchEvent(new Event('visibilitychange'))")
+    assert group.locator('button').count() == 3
+    page.evaluate("""() => {
+        Date.now = window.clockBefore;
+        localStorage.removeItem(comparisonKey);
+    }""")
+    render = """([data,step]) => {
+        const key = v=>v.repeat(64);
+        const t = data.tasks[2];
+        t.key=key('a');
+        t.title='架空の比較対象';
+        const active = step >= 3;
+        t.comparison = step===2 ? {} : {period:key('b'),amount:key(active?'c':'d'),
+            stage:key(active?'e':'f'),earlier:active?[key('f')]:[],
+            links:active?[key('0'),key('1')]:[key('0')]};
+        t.checkedAt = new Date(Date.now()+step*1000).toISOString();
+        data.fetchedAt=t.checkedAt;
+        showDashboard(data);
+    }"""
+    changes = page.locator('.highlights section:not(.urgent)')
+    for step in (0,1,2):
+        page.evaluate(render,[fixture,step])
+        assert changes.count() == 0 and group.count() == 0
+    page.evaluate(render,[fixture,3])
+    assert changes.locator('b').inner_text() == '配送が進行・金額変更・リンク追加'
+    assert '架空' not in page.evaluate('localStorage.getItem(comparisonKey)')
+    assert page.evaluate('document.documentElement.scrollWidth === innerWidth')
+    changes.locator('button').click()
+    assert page.locator('#tasks > ul details[open] h3').inner_text() == '架空の比較対象'
+    page.evaluate(render,[fixture,4])
+    assert changes.count() == 1
+    snapshot = page.evaluate("localStorage.getItem(comparisonKey)")
+    page.evaluate(render.replace('Date.now()+step*1000','Date.now()-60000'),[fixture,0])
+    assert page.evaluate("localStorage.getItem(comparisonKey)") == snapshot
+    page.evaluate(render,[fixture,4])
+    assert changes.count() == 1
+    page.evaluate("""() => {
+        const cached = JSON.parse(localStorage.getItem(comparisonKey));
+        const row = Object.values(cached.rows)[0];
+        for (const k of Object.keys(row)) if(k.endsWith('Until')) row[k]=1;
+        localStorage.setItem(comparisonKey,JSON.stringify(cached));
+    }""")
+    page.evaluate(render,[fixture,5])
+    assert changes.count() == 0
+    page.evaluate(render.replace("period:key('b')","period:key('9')").replace("active?'c':'d'","'d'")
+                   .replace("active?'e':'f'","'f'").replace("active?[key('f')]:[]","[]"),[fixture,6])
+    assert changes.count() == 0
+    page.evaluate('localStorage.removeItem(comparisonKey)')
+
 def check_related(page):
+    check_highlights(page)
     check_memos(page)
     page.evaluate("""data => {
         window.origClock = Date.now;

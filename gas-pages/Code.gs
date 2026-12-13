@@ -63,7 +63,7 @@ function pagesDispatch_(input, config) {
   const denied = {ok: false, code: 'AUTH_REQUIRED'};
   if (input.action === 'resume') {
     if (!updatePagesSession_(config, 'resume', input.token)) return denied;
-    return {ok: true, data: readDashboard_(config.sheet)};
+    return {ok: true, data: readDashboard_(config.sheet, config.secret)};
   }
   if (input.action === 'logout') {
     updatePagesSession_(config, 'logout', input.token);
@@ -77,7 +77,7 @@ function pagesDispatch_(input, config) {
       typeof identity.sub !== 'string' || !identity.sub ||
       (config.subject && identity.sub !== config.subject)) return denied;
 
-  const data = readDashboard_(config.sheet);
+  const data = readDashboard_(config.sheet, config.secret);
   const token = signPagesValue_(['dot-pages-session-token-v1', Utilities.getUuid(), Utilities.getUuid()], config);
   updatePagesSession_(config, 'issue', token);
   return {ok: true, data, token};

@@ -80,11 +80,11 @@ test('Pages GAS authorizes one-time Google codes and expires, renews, and revoke
       }
       reads++;
       assert.equal(id, 'synthetic-id');
-      const ranges = ["'タスク一覧'!A6:A", "'タスク一覧'!C6:F", "'タスク一覧'!K6:K", "'タスク一覧'!M6:M", "'タスク一覧'!A2:A3", "'進捗記録'!A4:H", "'段階設定'!A4:F"];
+      const ranges = ["'タスク一覧'!A6:A", "'タスク一覧'!C6:F", "'タスク一覧'!K6:K", "'タスク一覧'!M6:M", "'タスク一覧'!A2:A3", "'進捗記録'!A4:I", "'段階設定'!A4:G"];
       if (!cardSettings && options.ranges.length >= 9) throw new Error('No card settings tab');
-      if (cardSettings) ranges.push("'カード設定'!A4:B", "'関連リンク'!A4:E", "'月次結果'!A3:C");
+      if (cardSettings) ranges.push("'カード設定'!A4:C", "'関連リンク'!A4:F", "'月次結果'!A3:C");
       if (options.ranges.length === 12 && !memoTab) throw Error('Missing memo tab');
-      if (memoTab) ranges.push("'ダッシュボードメモ'!A1:H");
+      if (memoTab) ranges.push("'ダッシュボードメモ'!A1:I");
       ranges.push("'タスク一覧'!J6:J");
       assert.deepEqual([...options.ranges], ranges);
       return {valueRanges: [
@@ -228,13 +228,73 @@ test('Pages GAS authorizes one-time Google codes and expires, renews, and revoke
   cardSettings = null;
   const legacy = result(post({...resume, token: latestToken})).data;
   assert.deepEqual(legacy.memos,[]);
-  assert.deepEqual(legacy.tasks, tasks.map(({links,monthly,...rest}) => rest));
+  assert.deepEqual(legacy.tasks, tasks.map(({links,monthly,...rest}) => {
+    if (rest.comparison) delete rest.comparison.links;
+    return rest;
+  }));
   assert.ok(legacy.progressComplete);
   count = 4;
   assert.deepEqual(result(post({...resume, token: latestToken})), {ok: false, code: 'READ_FAILED'});
   assert.ok(result(post({action: 'logout', token: latestToken})).ok);
   assert.equal(result(post({...resume, token: latestToken})).code, 'AUTH_REQUIRED');
   assert.equal(sessions().length, 4);
+});
+
+test('Explicit IDs preserve settings on rename, with no accidental name fallback', () => {
+  const ctx = vm.createContext({});
+  vm.runInContext(readFileSync(new URL('../gas-pages/Read.gs', import.meta.url), 'utf8'), ctx);
+  const a = {title:'改名後'}, b = {title:'旧名'}, c = {title:'同名'}, d = {title:'同名'};
+  const tasks = [a,b,c,d];
+  const ids = new Map([['id-a',a],['id-b',b],['id-c',c],['id-d',d]]);
+  ctx.attachCardOrder_(tasks,[['タスク名','表示順','タスクID'],['旧名',10,'id-a'],['旧名',1,'unknown'],
+    ['同名',2],['同名',20,'id-c']],ids);
+  assert.deepEqual(tasks.map(t=>t.order),[0,undefined,1,undefined]);
+  const url = 'https://sample.example.test/info';
+  ctx.attachLinks_(tasks,[['タスク名','表示名','URL','順番','集計','タスクID'],
+    ['旧名','案内',url,2,'','id-a'],['旧名','別件',url,1,'','unknown'],['同名','別件',url]],ids);
+  assert.equal(a.links[0].url,url);
+  assert.ok(!b.links && !c.links && !d.links);
+  const loose = ctx.attachMemos_(tasks,[[...memoHeader,'タスクID'],
+    ['x','旧名','期限','','','','表示','','id-a'],['y','旧名','孤立','','','','表示','','unknown'],
+    ['z','','単独','','','','表示']],Date.now(),ids);
+  assert.equal(a.memos[0].heading,'期限');
+  assert.equal(b.memos,undefined);
+  assert.deepEqual(Array.from(loose,m=>m.heading),['孤立','単独']);
+  const settings = [['タスク名','区分','順番','段階キー','表示名','対応する進捗','タスクID'],
+    ['旧名','配送','1','start','出発','受付','id-a'],['旧名','配送','2','goal','到着','配達完了','id-a']];
+  const rows = [['タスク名','区分','進捗','記録日時（JST）','完了数（任意）','総数（任意）','バー表示','段階キー','タスクID'],
+    ['旧名','配送','','2028-01-02 10:00','','','表示','start','id-a'],
+    ['旧名','配送','要対応','2028-01-02 11:00','','','','','id-a'],
+    ['旧名','配送','受付','2028-01-02 10:00','','','表示','','unknown']];
+  const milestones = new Map();
+  assert.equal(ctx.attachProgress_(tasks,rows,settings,[],ids,milestones),true);
+  assert.equal(a.progress.confirmed[0].stage,'出発');
+  assert.equal(a.action,'要対応');
+  assert.equal(b.progress,undefined);
+  assert.equal(milestones.get(a)[1],0);
+  assert.ok(!JSON.stringify(tasks).includes('id-a'));
+});
+
+test('Comparison hashes ignore check timestamps and labels, separate months and include only known amounts', () => {
+  const ctx = vm.createContext({Utilities:{DigestAlgorithm:{},Charset:{},computeHmacSha256Signature:(message,key) =>
+    [...createHmac('sha256',key).update(message).digest()]}});
+  for (const file of ['Read.gs','Code.gs']) vm.runInContext(readFileSync(new URL('../gas-pages/'+file,import.meta.url),'utf8'),ctx);
+  const task = {key:'abc',monthly:[{month:'2028-01',total:1234567,interim:true}],
+    links:[{url:'https://sample.example.test/info',label:'元の見出し'}]};
+  function compute(index,day=1) {
+    ctx.comparisonFields_([task],new Map([[task,[['a','b','c'],index]]]),true,Date.UTC(2028,0,day),'test-only');
+    return JSON.parse(JSON.stringify(task.comparison));
+  }
+  const first = compute(0);
+  assert.ok(!JSON.stringify(first).includes('1234567'));
+  assert.ok(!JSON.stringify(first).includes('sample.example'));
+  task.links[0].label='変更後';
+  assert.deepEqual(compute(0,2),first);
+  task.monthly[0].total = 0;
+  const second = compute(1);
+  assert.notEqual(first.amount,second.amount);
+  assert.deepEqual(second.earlier,[first.stage]);
+  assert.equal(compute(1,32).amount,undefined);
 });
 
 test('Memos match exact parents and expire after the last JST minute without changing task order', () => {
