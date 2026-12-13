@@ -240,6 +240,67 @@ test('Pages GAS authorizes one-time Google codes and expires, renews, and revoke
   assert.equal(sessions().length, 4);
 });
 
+test('Read receipts union only authenticated, signed snapshots and expire without touching pins', () => {
+  let now=Date.parse('2028-05-01T10:00:00Z'), locked=false, writes=0;
+  const key='DOT_CHANGE_RECEIPTS_V1';
+  const storage={DOT_DASHBOARD_PINS_V1:'unchanged'};
+  const props={getProperty:k=>storage[k],setProperty(k,v) {
+    assert.ok(locked);
+    assert.ok([key,'DOT_PAGES_SESSIONS'].includes(k));
+    if (k===key) writes++;
+    storage[k]=v;
+  }};
+  const config={secret:'test-only',owner:'owner@example.test',subject:'123',sheet:{},props};
+  const ctx=vm.createContext({
+    Date:class extends Date { static now() {return now;} },
+    Utilities:{Charset:{},computeHmacSha256Signature:(message,secret)=>
+      [...createHmac('sha256',secret).update(message).digest()]},
+    LockService:{getScriptLock:()=>({waitLock(){assert.ok(!locked);locked=true;},releaseLock(){locked=false;}})}
+  });
+  vm.runInContext(readFileSync(new URL('../gas-pages/Code.gs',import.meta.url),'utf8'),ctx);
+  const a='1'.repeat(64), b='2'.repeat(64), x='a'.repeat(64), y='b'.repeat(64);
+  const snapshot=()=>{
+    const data={tasks:[{title:'架空のカード',comparison:{amount:x,links:[y]}}],fetchedAt:new Date(now).toISOString()};
+    ctx.attachReceipts_(data,config);
+    return data.receipts;
+  };
+  const request=(input,c=config)=>ctx.pagesDispatch_(input,c);
+  const original=snapshot();
+  const ack={action:'markRead',token:a,at:now,tickets:[original.tickets[x].ticket]};
+  assert.equal(request(ack).code,'AUTH_REQUIRED');
+  assert.equal(request({action:'resume',token:b}).code,'AUTH_REQUIRED');
+  assert.equal(request({...ack,token:undefined}).code,'AUTH_REQUIRED');
+  ctx.updatePagesSession_(config,'issue',a);
+  ctx.updatePagesSession_(config,'issue',b);
+  assert.equal(request(ack,{...config,owner:'other@example.test'}).code,'AUTH_REQUIRED');
+  for (const invalid of [{at:now-1},{tickets:[x]},{tickets:[]},{tickets:Array(51).fill(ack.tickets[0])},{url:'ignored'}]) {
+    assert.equal(request({...ack,...invalid}).code,'RECEIPT_INVALID');
+  }
+  assert.equal(writes,0);
+  now+=500;
+  const next=snapshot();
+  assert.equal(request({...ack,token:b,at:now,tickets:[next.tickets[y].ticket]}).ok,true);
+  assert.equal(request({...ack,tickets:[...ack.tickets,...ack.tickets]}).count,1);
+  assert.equal(request(ack).ok,true);
+  assert.equal(request({...ack,tickets:[original.tickets[y].ticket]}).ok,true);
+  assert.equal(writes,2);
+  assert.equal(snapshot().tickets[x].through,original.at);
+  assert.equal(snapshot().tickets[y].through,next.at);
+  const stored=JSON.parse(storage[key]);
+  assert.equal(Object.keys(stored).length,2);
+  assert.ok(Object.entries(stored).every(([id,stamp])=>/^[a-f0-9]{32}$/.test(id) &&
+    !x.includes(id) && !y.includes(id) && [original.at,next.at].includes(stamp)));
+  now=original.at+86400000;
+  assert.equal(request(ack).code,'RECEIPT_INVALID');
+  assert.equal(snapshot().tickets[x].through,0);
+  assert.equal(snapshot().tickets[y].through,next.at);
+  now+=500;
+  assert.equal(snapshot().tickets[y].through,0);
+  assert.equal(storage[key],'{}');
+  assert.equal(storage.DOT_DASHBOARD_PINS_V1,'unchanged');
+  assert.equal(locked,false);
+});
+
 test('Only valid owner sessions can read and save an ordered set under the generation lock', () => {
   const properties = {};
   let locked = false, reads = 0;

@@ -867,7 +867,8 @@ function saveComparison(value) {
   try { localStorage.setItem(comparisonKey, JSON.stringify(value)); } catch (_) {}
 }
 
-// Compare only signed fields. A missing field never replaces the last known fingerprint.
+// Only a previously observed, different value can start a new occurrence.
+// Device clocks are used for display expiry only. Receipt ordering uses server times.
 function recentChanges(data) {
   const saved = readComparison();
   const fetched = Date.parse(data.fetchedAt);
@@ -876,25 +877,36 @@ function recentChanges(data) {
   const rows = {};
   const changes = new Map();
   const visible = [];
+  const receipts = data.receipts;
+  const seen = (mark,since) => {
+    const through = receipts?.tickets?.[mark]?.through;
+    return Number.isSafeInteger(through) && through > 0 && through > since;
+  };
   for (const task of data.tasks) {
     if (!validSession(task.key)) continue;
     const current = task.comparison || {};
     const old = saved?.rows?.[task.key] || {};
     const record = {};
     const labels = [];
+    function display(type,mark,until,label) {
+      if (task.cancelled) return;
+      if (!labels.includes(label)) labels.push(label);
+      visible.push({key:task.key,type,mark,until,ticket:receipts?.tickets?.[mark]?.ticket});
+    }
     function compare(name, value, changed, label) {
       const before = old[name];
       const known = validSession(value);
       const mark = known ? value : before;
       if (!validSession(mark)) return;
       record[name] = mark;
-      const until = changed && newer ? now + recentWindow : mark === before ? old[name+'Until'] : 0;
-      if (Number.isFinite(until) && until > now) {
+      const start = changed && newer;
+      const since = start ? old[name+'At'] || saved?.fetched || 0 : old[name+'Since'] || 0;
+      const until = start ? now + recentWindow : mark === before ? old[name+'Until'] : 0;
+      record[name+'At'] = known ? fetched : old[name+'At'];
+      if (Number.isFinite(until) && until > now && !seen(mark,since)) {
         record[name+'Until'] = until;
-        if (known) {
-          labels.push(label);
-          if (!task.cancelled) visible.push([task.key, name, mark, until]);
-        }
+        record[name+'Since'] = since;
+        if (known) display(name,mark,until,label);
       }
     }
     compare('stage',current.stage,validSession(old.stage) && current.earlier?.includes(old.stage),'配送が進行');
@@ -907,37 +919,55 @@ function recentChanges(data) {
     const links = Array.isArray(current.links) ? current.links.filter(validSession) : null;
     if (links || oldLinks) {
       record.links = [...new Set([...(oldLinks || []),...(links || [])])].slice(-100);
-      const added = newer && oldLinks && links?.find(value => !oldLinks.includes(value));
-      const mark = added || old.added;
-      const until = added ? now + recentWindow : old.linkUntil;
-      if (validSession(mark) && Number.isFinite(until) && until > now) {
-        record.added = mark;
-        record.linkUntil = until;
-        if (links?.includes(mark)) {
-          labels.push('リンク追加');
-          if (!task.cancelled) visible.push([task.key, 'link', mark, until]);
-        }
+      const pending = new Map(Object.entries(old.pendingLinks || {}));
+      if (validSession(old.added)) pending.set(old.added,old.linkUntil);
+      if (newer && oldLinks && links) {
+        for (const mark of links) if (!oldLinks.includes(mark)) pending.set(mark,now + recentWindow);
+      }
+      for (const [mark,until] of pending) {
+        if (!validSession(mark) || !Number.isFinite(until) || until <= now || seen(mark,0)) continue;
+        if (!record.pendingLinks) record.pendingLinks = {};
+        record.pendingLinks[mark] = until;
+        if (links?.includes(mark)) display('link',mark,until,'リンク追加');
       }
     }
     rows[task.key] = record;
-    if (labels.length && !task.cancelled) changes.set(task,labels);
+    if (labels.length) changes.set(task,labels);
   }
-  if (newer && Object.keys(rows).length) {
-    saveComparison({fetched,rows});
-  }
-  return {changes, markRead() {
-    const latest = readComparison();
-    let modified = false;
-    for (const [task, type, fingerprint, until] of visible) {
-      const row = latest?.rows?.[task];
-      const field = type === 'link' ? 'added' : type;
-      if (row?.[field] !== fingerprint || row[type+'Until'] !== until) continue;
-      delete row[type+'Until'];
-      if (type === 'link') delete row.added;
-      modified = true;
+  if (newer && Object.keys(rows).length) saveComparison({fetched,rows});
+  let saving = false;
+  return {changes, async markRead() {
+    if (saving || !session || !Number.isSafeInteger(receipts?.at)) return false;
+    const tickets = [...new Set(visible.map(item=>item.ticket))];
+    if (!tickets.length || !tickets.every(validSession)) return false;
+    const view = generation;
+    saving = true;
+    try {
+      for (let i=0; i<tickets.length; i+=50) {
+        const batch = tickets.slice(i,i+50);
+        const result = await request('markRead',{token:session, at:receipts.at, tickets:batch});
+        if (view !== generation || !result?.ok || result.at !== receipts.at || result.count !== batch.length) return false;
+      }
+      const latest = readComparison();
+      let modified = false;
+      for (const {key,type,mark,until} of visible) {
+        const row = latest?.rows?.[key];
+        if (type === 'link') {
+          if (row?.pendingLinks?.[mark] !== until) continue;
+          delete row.pendingLinks[mark];
+        } else {
+          if (row?.[type] !== mark || row[type+'Until'] !== until || row[type+'Since'] >= receipts.at) continue;
+          delete row[type+'Until'];
+          delete row[type+'Since'];
+        }
+        modified = true;
+      }
+      if (modified) saveComparison(latest);
+      changes.clear();
+      return true;
+    } finally {
+      saving = false;
     }
-    if (modified) saveComparison(latest);
-    changes.clear();
   }};
 }
 
@@ -986,13 +1016,25 @@ function setupHighlights(container, data, targets, recent) {
     mark.type = 'button';
     mark.className = 'recent-read';
     mark.setAttribute('aria-label','前回開いてからの変更を既読にする');
-    mark.addEventListener('click', () => {
-      recent.markRead();
-      section.remove();
-      const selected = filters.querySelector('[aria-pressed="true"]');
-      selected?.focus({preventScroll:true});
+    const status = element('span');
+    status.setAttribute('role','status');
+    mark.addEventListener('click', async () => {
+      if (mark.disabled) return;
+      mark.disabled = true;
+      status.textContent = '同期中…';
+      let ok = false;
+      try { ok = await recent.markRead(); } catch (_) {}
+      if (!ok) {
+        status.textContent = '既読を同期できません。更新して再試行してください。';
+        mark.disabled = false;
+        return;
+      }
+      if (section.isConnected) {
+        section.remove();
+        filters.querySelector('[aria-pressed="true"]')?.focus({preventScroll:true});
+      }
     });
-    actions.append(mark);
+    actions.append(status,mark);
     details.append(summary, content, actions);
     layout.append(details);
     section.append(layout);

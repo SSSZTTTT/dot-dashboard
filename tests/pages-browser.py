@@ -165,6 +165,7 @@ def check_highlights(page):
         const cached = JSON.parse(localStorage.getItem(comparisonKey));
         const row = Object.values(cached.rows)[0];
         for (const k of Object.keys(row)) if(k.endsWith('Until')) row[k]=1;
+        row.pendingLinks = {};
         localStorage.setItem(comparisonKey,JSON.stringify(cached));
     }""")
     page.evaluate(render,[fixture,5])
@@ -475,6 +476,114 @@ def check_card_grid(page):
     print('PASS Desktop card packing, expansion, expiry, resize and mobile layout')
 
 
+def check_read_sync(browser,address,source):
+    # Both devices use the deployed UI with isolated storage and a synthetic server.
+    written, receipts, issued = [], {}, {}
+    current = {'amount':'a','links':[], 'fail':False,'tick':0}
+    def rpc(route):
+        req = json.loads(parse_qs(route.request.post_data)['payload'][0])
+        assert req['token']==test_token
+        if req['action']=='resume':
+            current['tick'] += 1
+            tick = current['tick']
+            data=json.loads(json.dumps(fixture))
+            data['fetchedAt']='2028-04-02T12:00:%02dZ' % tick
+            data['tasks'][1]['action']='要確認'
+            task=data['tasks'][2]
+            task['key']='f'*64
+            marks=[current['amount']]+current['links']
+            task['comparison']={'period':'9'*64,'amount':marks[0]*64,'links':[m*64 for m in marks[1:]]}
+            at=1838289600000 + tick*1000
+            tickets={}
+            for mark in marks:
+                ticket=mark*32+('%032x'%tick)
+                issued[ticket]=(mark,at)
+                tickets[mark*64]={'ticket':ticket,'through':receipts.get(mark,0)}
+            data['receipts']={'at':at,'tickets':tickets}
+            result={'ok':True,'data':data}
+        else:
+            assert req['action']=='markRead'
+            assert set(req)=={'action','nonce','origin','token','at','tickets'}
+            ids = [issued[t] for t in req['tickets']]
+            assert all(at==req['at'] for mark,at in ids)
+            if current['fail']:
+                result={'ok':False,'code':'READ_FAILED'}
+            else:
+                written.append([mark for mark,at in ids])
+                for mark,at in ids:
+                    receipts[mark]=max(at,receipts.get(mark,0))
+                result={'ok':True,'at':req['at'],'count':len(ids)}
+        reply={'type':'DOT_DASHBOARD_REPLY','nonce':req['nonce'],'result':result}
+        route.fulfill(content_type='text/html',body='<script>top.postMessage(' + json.dumps(reply) +
+                      ',' + json.dumps('/'.join(address.split('/')[:3])) + ');</script>')
+    def device(width):
+        ctx=browser.new_context(viewport={'width':width,'height':830},is_mobile=width<500,has_touch=width<500)
+        ctx.route(address,lambda r:r.fulfill(content_type='text/html',body=source))
+        ctx.route(address+'config.js',lambda r:r.fulfill(content_type='application/javascript',
+                  body='window.DOT_PAGES_CONFIG={endpoint:'+json.dumps(endpoint)+'};'))
+        ctx.route(endpoint,rpc)
+        page=ctx.new_page()
+        page.set_default_timeout(7000)
+        page.add_init_script("if(window===top)localStorage.setItem('dot-dashboard.session.v1',JSON.stringify(%s))" %
+                             json.dumps(dict(endpoint=endpoint,token=test_token)))
+        page.goto(address)
+        page.locator('.urgent').wait_for()
+        assert not page.locator('.recent-changes').count()
+        return page
+    def reload(page, expected):
+        page.reload()
+        page.locator('.urgent').wait_for()
+        assert page.locator('.recent-changes').count()==int(expected)
+        if expected:
+            assert page.locator('.recent-read').is_hidden()
+            page.locator('.recent-layout summary').click()
+            assert page.locator('.recent-read').is_visible()
+            assert page.evaluate("document.documentElement.scrollWidth === innerWidth")
+    def acknowledge(page):
+        page.locator('.recent-read').evaluate('button=>{button.click();button.click()}')
+        page.locator('.recent-changes').wait_for(state='detached')
+        assert page.locator('.urgent').is_visible()
+    phone,pc=device(320),device(1280)
+    current['amount']='b'
+    reload(phone,True)
+    reload(pc,True)
+    reload(phone,True)
+    assert not written
+    acknowledge(phone)
+    assert written==[['b']]
+    reload(pc,False)
+    current['amount']='c'
+    reload(phone,True)
+    current['amount']='d'
+    current['links']=['1','2']
+    reload(pc,True)
+    assert 'リンク追加' in pc.locator('.recent-entries').inner_text()
+    acknowledge(phone)
+    assert written[-1]==['c']
+    reload(pc,True)
+    current['fail']=True
+    pc.locator('.recent-read').click()
+    pc.get_by_text('既読を同期できません',exact=False).wait_for()
+    assert pc.locator('.recent-read').is_enabled()
+    assert set(receipts)=={'b','c'}
+    current['fail']=False
+    reload(pc,True)
+    reload(phone,True)
+    phone.locator('.recent-read').evaluate('button=>button.click()')
+    acknowledge(pc)
+    phone.locator('.recent-changes').wait_for(state='detached')
+    assert set(receipts)=={'b','c','d','1','2'}
+    reload(phone,False)
+    reload(pc,False)
+    # A new occurrence may return to an amount acknowledged earlier.
+    current['amount']='b'
+    reload(pc,True)
+    assert pc.locator('.recent-entries b').inner_text()=='金額変更'
+    for page in (phone,pc):
+        page.context.close()
+    print('PASS shared read receipts, independent clients, stale snapshots, retries and duplicate clicks')
+
+
 def check_pin_sync(browser, address, source):
     # Two independent profiles share a synthetic RPC endpoint, never a live owner account.
     state = {'version':0,'keys':[]}
@@ -588,6 +697,7 @@ def check_pin_sync(browser, address, source):
 with sync_playwright() as playwright:
     binary = r'C:\Program Files\Google\Chrome\Application\chrome.exe' if os.name == 'nt' else '/usr/bin/chromium'
     browser = playwright.chromium.launch(executable_path=binary)
+    check_read_sync(browser,origin+'/',(pages / 'index.html').read_text(encoding='utf8'))
     check_pin_sync(browser,origin+'/',(pages / 'index.html').read_text(encoding='utf8'))
     desktop = browser.new_page()
     desktop.route(origin + '/', lambda route: route.fulfill(content_type='text/html', path=pages / 'index.html'))

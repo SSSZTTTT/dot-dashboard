@@ -61,6 +61,9 @@ function pagesDispatch_(input, config) {
       state: prefix + '.' + signState_(prefix, input.binding, config)};
   }
   const denied = {ok: false, code: 'AUTH_REQUIRED'};
+  if (input.action === 'markRead') {
+    return updatePagesSession_(config, 'resume', input.token, () => acknowledgeChanges_(input,config)) || denied;
+  }
   if (input.action === 'savePins' || input.action === 'readPins') {
     return updatePagesSession_(config, 'resume', input.token, () => pinRequest_(input,config)) || denied;
   }
@@ -99,8 +102,84 @@ function pinState_(props) {
   }
   return {version:state.version, keys:state.keys};
 }
+// The only stored fields are keyed, opaque IDs and a server-issued snapshot time.
+// The timestamp is also the upper bound for an acknowledgement from an older tab.
+const RECEIPTS_PROPERTY_ = 'DOT_CHANGE_RECEIPTS_V1';
+const RECEIPT_TTL_ = 24 * 60 * 60 * 1000;
+function receiptMac_(config, ...parts) {
+  return signPagesValue_(['dot-receipts-v1',config.owner,config.subject,...parts],config).slice(0,32);
+}
+function liveReceipts_(props, now) {
+  const raw = props.getProperty(RECEIPTS_PROPERTY_);
+  const saved = raw == null ? {} : JSON.parse(raw);
+  if (!saved || Array.isArray(saved) || typeof saved !== 'object') throw Error('Invalid receipts');
+  const live = {};
+  for (const [id,at] of Object.entries(saved)) {
+    if (!/^[a-f0-9]{32}$/.test(id) || !Number.isSafeInteger(at)) throw Error('Invalid receipt');
+    if (at + RECEIPT_TTL_ > now) live[id] = at;
+  }
+  return {live,dirty:Object.keys(live).length !== Object.keys(saved).length};
+}
+function attachReceipts_(data,config) {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(5000);
+  let live;
+  try {
+    const state = liveReceipts_(config.props,Date.now());
+    live = state.live;
+    if (state.dirty) config.props.setProperty(RECEIPTS_PROPERTY_,JSON.stringify(live));
+  } finally {
+    lock.releaseLock();
+  }
+  const at = Date.parse(data.fetchedAt);
+  const tickets = {};
+  for (const task of data.tasks) {
+    const fields = task.comparison;
+    if (!fields || task.cancelled) continue;
+    for (const mark of [fields.amount,fields.stage,...(fields.links || [])]) {
+      if (!hexToken_(mark)) continue;
+      const id = receiptMac_(config,'id',mark);
+      tickets[mark] = {ticket:id + receiptMac_(config,'ack',at,id),through:live[id] || 0};
+    }
+  }
+  data.receipts = {at,tickets};
+}
+
+// The session lock covers validation and the whole read/union/write operation.
+function acknowledgeChanges_(input,config) {
+  const {at,tickets} = input;
+  const now = Date.now();
+  const invalid = {ok:false,code:'RECEIPT_INVALID'};
+  if (Object.keys(input).some(k => !['action','origin','nonce','token','at','tickets'].includes(k)) ||
+      !Number.isSafeInteger(at) || at > now || at + RECEIPT_TTL_ <= now ||
+      !Array.isArray(tickets) || !tickets.length || tickets.length > 50) return invalid;
+  const ids = new Set();
+  for (const ticket of tickets) {
+    if (!hexToken_(ticket)) return invalid;
+    const id = ticket.slice(0,32);
+    if (ticket.slice(32) !== receiptMac_(config,'ack',at,id)) return invalid;
+    ids.add(id);
+  }
+  const {live,dirty} = liveReceipts_(config.props,now);
+  let changed = dirty;
+  for (const id of ids) {
+    if ((live[id] || 0) >= at) continue;
+    live[id] = at;
+    changed = true;
+  }
+  const value = JSON.stringify(live);
+  if (value.length > 8500) return {ok:false,code:'RECEIPT_FULL'};
+  if (changed) config.props.setProperty(RECEIPTS_PROPERTY_,value);
+  return {ok:true,at,count:ids.size};
+}
+
 function dashboardWithPins_(config) {
   const data = readDashboard_(config.sheet, config.secret);
+  try {
+    attachReceipts_(data,config);
+  } catch (_) {
+    data.receipts = null;
+  }
   try {
     data.pins = pinState_(config.props);
   } catch (_) {
