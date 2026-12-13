@@ -106,6 +106,19 @@ progress::-webkit-progress-value{background:var(--accent)}
 .info{border-top:1px solid var(--line);padding:12px 13px;font-size:12px}
 .info p{display:flex;gap:12px;overflow-wrap:anywhere}
 .info p span:first-child{color:var(--sub);flex:none}
+.monthly{display:grid;gap:5px;margin-top:12px;padding:10px 12px;border:1px solid #243958;background:#0e1827;border-radius:10px}
+.monthly>div:first-child,.monthly .amounts>div{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;overflow-wrap:anywhere}
+.monthly>div:first-child>div{display:flex;gap:5px}
+.monthly select{color:var(--text);border:1px solid #31558b;border-radius:7px;background:#162945;padding:4px;min-height:40px;font-size:16px}
+.monthly select:focus-visible{outline:2px solid var(--blue)}
+.monthly .amounts{display:grid;gap:5px}
+.monthly .amounts div:nth-last-child(2):nth-child(4){padding-top:6px;border-top:1px solid #243958}
+.monthly strong{color:#90c4ff;font-size:16px}
+.monthly>div:first-child>strong{font-size:13px;color:var(--text)}
+.related{display:flex;gap:6px;flex-wrap:wrap;margin-top:12px}
+.related h4{margin:0;flex-basis:100%;font-size:12px;color:var(--sub);font-weight:500}
+.related a{display:inline-flex;align-items:center;gap:6px;max-width:100%;min-height:40px;padding:7px 10px;border-radius:9px;border:1px solid #264774;background:#10203a;color:#9dcbff;text-decoration:none;overflow-wrap:anywhere;font-size:13px}
+.related a:hover,.related a:focus-visible{background:#18335b;outline:1px solid var(--blue)}
 .run{margin:10px 0 0;gap:4px}
 .run li{min-width:0}
 .run time,.run li span{display:block;margin-top:2px;font-size:12px;color:#dce3ef}
@@ -462,10 +475,90 @@ function card(row) {
   }
   if (tracked) progressView(row.progress, summary, info);
   if (!finished || row.checkedAt) info.append(runTimeline(row, tracked, finished));
+  appendRelated(info, row);
   details.append(summary, info);
   item.append(details);
   return item;
 }
+function appendRelated(info, row) {
+  const links = element('div');
+  links.className = 'related';
+  for (const link of row.links || []) {
+    let url;
+    try { url = new URL(link.url); } catch (_) { continue; }
+    if (url.protocol !== 'https:' || url.username || url.password || !link.label) continue;
+    const anchor = element('a', link.label);
+    anchor.href = url.href;
+    anchor.target = '_blank';
+    anchor.rel = 'noopener noreferrer';
+    anchor.referrerPolicy = 'no-referrer';
+    const arrow = element('span', '↗');
+    arrow.setAttribute('aria-hidden','true');
+    anchor.append(arrow);
+    links.append(anchor);
+  }
+  if (!links.childElementCount) return;
+  if (Array.isArray(row.monthly)) info.append(monthlyPanel(row.monthly));
+  links.prepend(element('h4', '関連リンク'));
+  info.append(links);
+}
+function monthlyPanel(months) {
+  const panel = element('section');
+  panel.className = 'monthly';
+  const heading = element('div');
+  heading.append(element('strong', '月別集計'));
+  const output = element('div');
+  output.className = 'amounts';
+  output.setAttribute('aria-live','polite');
+  panel.append(heading, output);
+  if (!months.length) {
+    output.textContent = '未集計（集計を取得できませんでした）';
+    return panel;
+  }
+  const year = element('select');
+  const month = element('select');
+  year.setAttribute('aria-label','集計年');
+  month.setAttribute('aria-label','集計月');
+  for (const y of new Set(months.map(m => m.month.slice(0,4)))) year.add(new Option(y + '年', y));
+  const controls = element('div');
+  controls.append(year, month);
+  heading.append(controls);
+  const initial = months.find(m => Number.isSafeInteger(m.total)) || months[0];
+  year.value = initial.month.slice(0,4);
+  const yen = value => value.toLocaleString('ja-JP') + '円';
+  function line(name, value, tag = 'b') {
+    const item = element('div');
+    item.append(element('span', name), element(tag, value));
+    output.append(item);
+  }
+  function render() {
+    const entry = months.find(m => m.month === month.value);
+    output.replaceChildren();
+    if (!Number.isSafeInteger(entry?.total)) {
+      line('合計', '未集計', 'strong');
+      return;
+    }
+    line('合計', yen(entry.total), 'strong');
+    for (const game of entry.games || []) line(game.name, yen(game.total));
+    if (Number.isSafeInteger(entry.google) && Number.isSafeInteger(entry.apple)) {
+      line('Google Play', yen(entry.google));
+      line('Apple', yen(entry.apple));
+    }
+  }
+  function changeYear(preferred) {
+    const entries = months.filter(m => m.month.startsWith(year.value + '-'));
+    month.replaceChildren();
+    for (const m of entries) month.add(new Option(Number(m.month.slice(5)) + '月', m.month));
+    const selected = entries.find(m => m.month === preferred) || entries.find(m => Number.isSafeInteger(m.total));
+    if (selected) month.value = selected.month;
+    render();
+  }
+  year.addEventListener('change', () => changeYear());
+  month.addEventListener('change', render);
+  changeYear(initial.month);
+  return panel;
+}
+
 function nextCheck(row, tracked) {
   const next = element('div');
   next.className = 'next';
