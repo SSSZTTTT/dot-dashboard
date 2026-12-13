@@ -349,6 +349,36 @@ def check_related(page):
     page.evaluate('data => showDashboard(data)', fixture)
 
 
+def check_link_hits(page):
+    page.evaluate("""data => {
+        data.tasks = Array.from({length:18}, (_,i) => ({...data.tasks[2],
+          title:'架空カード '+i, key:i.toString(16).padStart(64,'0'),
+          links:[{label:'参考ページ',url:'https://sample.example.test/a'},
+                 {label:'資料',url:'https://sample.example.test/b'}]}));
+        showDashboard(data);
+        window.linkHits=[];
+        document.querySelector('#tasks > ul').onclick = e => {
+          e.preventDefault();
+          window.linkHits.push(e.target.closest('a')?.pathname);
+        };
+        document.querySelector('#tasks > ul details').open=true;
+    }""",fixture)
+    links = page.locator('#tasks > ul > li:first-child .related a')
+    for index in range(2):
+        link = links.nth(index)
+        link.scroll_into_view_if_needed()
+        box = link.bounding_box()
+        w,h = box['width'],box['height']
+        for dx,dy in [(4,h/2),(w/2,3),(w/2,h-3),(w-4,h/2),(w-16,h/2),(w/2,h/2)]:
+            x,y=box['x']+dx,box['y']+dy
+            if page.evaluate('navigator.maxTouchPoints'):
+                page.touchscreen.tap(x,y)
+            else:
+                page.mouse.click(x,y)
+        assert page.evaluate('window.linkHits.splice(0)') == [['/a','/b'][index]]*6
+    assert page.locator('#tasks details[open]').count()==1
+    page.evaluate('data => showDashboard(data)',fixture)
+
 def check_gestures(page):
     # Send two real touch points so the browser handles pinch scaling itself.
     cdp = page.context.new_cdp_session(page)
@@ -705,6 +735,7 @@ with sync_playwright() as playwright:
     desktop.goto(origin + '/')
     for width in (320,390,1280):
         desktop.set_viewport_size({'width':width,'height':900})
+        check_link_hits(desktop)
         check_pins(desktop)
     check_related(desktop)
     check_card_grid(desktop)
@@ -826,6 +857,7 @@ with sync_playwright() as playwright:
                         assert calls[-1] == 'resume'
                         before = calls.copy()
                         page.bring_to_front()
+                        check_link_hits(page)
                         check_related(page)
                         assert calls == before
                         # Exercise the same delivery card across checks without changing its milestone.
