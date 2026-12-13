@@ -113,6 +113,29 @@ def check_related(page):
     page.evaluate('data => showDashboard(data)', fixture)
 
 
+def check_gestures(page):
+    # Send two real touch points so the browser handles pinch scaling itself.
+    cdp = page.context.new_cdp_session(page)
+    def touch(phase, distance):
+        points = [{'x': 190 + sign * distance, 'y': 400, 'id': i}
+                  for i, sign in enumerate([-1, 1])] if distance else []
+        cdp.send('Input.dispatchTouchEvent', {'type': phase, 'touchPoints': points})
+        page.wait_for_timeout(25)
+
+    cdp.send('Input.synthesizeTapGesture', {
+        'x': 90, 'y': 70, 'tapCount': 2, 'gestureSourceType': 'touch'})
+    page.wait_for_timeout(400)
+    assert page.evaluate('visualViewport.scale') == 1
+    for steps, expected in [(range(30,146,5), '> 1'), (range(145,29,-5), '=== 1')]:
+        touch('touchStart', steps[0])
+        for distance in steps[1:]:
+            touch('touchMove', distance)
+        touch('touchEnd', None)
+        page.wait_for_function('visualViewport.scale ' + expected, timeout=3000)
+    cdp.detach()
+    print('PASS Double tap and two-finger zoom in both directions')
+
+
 def check_card_grid(page):
     page.evaluate("""data => {
         const shipment = data.tasks[0];
@@ -124,6 +147,7 @@ def check_card_grid(page):
         tasks[0] = shipment;
         tasks[0].title = 'サンプル便の配送確認';
         tasks[6] = data.tasks[1];
+        tasks[1].monthly = [{month:'2027-01',total:0},{month:'2026-12',total:50}];
         tasks[9].title = '複数行に折り返すタスク名の表示確認用サンプル';
         showDashboard({...data, tasks});
     }""", fixture)
@@ -131,19 +155,47 @@ def check_card_grid(page):
     names = rows.locator('h3').all_text_contents()
 
     def boxes():
+        page.evaluate('() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done())))')
         assert page.evaluate('document.documentElement.scrollWidth === innerWidth')
         assert rows.locator('h3').all_text_contents() == names
         return rows.evaluate_all("""cards => cards.map(card => {
             const {x,y,bottom,height} = card.getBoundingClientRect();
             if (card.scrollHeight > card.clientHeight + 1 || card.scrollWidth > card.clientWidth + 1)
                 throw Error('Clipped card');
-            return {x,y,bottom,height};
+            return {x,y:y+scrollY,bottom:bottom+scrollY,height};
         })""")
 
+    def check_positions(original, expanded):
+        current = boxes()
+        shifts = {}
+        for index, (before, after) in enumerate(zip(original, current)):
+            assert before['x'] == after['x']
+            assert after['y'] == before['y'] + shifts.get(before['x'], 0)
+            growth = after['height'] - before['height']
+            if index in expanded:
+                assert growth > 0
+                shifts[before['x']] = shifts.get(before['x'], 0) + growth
+            else:
+                assert growth == 0
+        end = page.locator('#tasks > ul').evaluate('ul => ul.getBoundingClientRect().bottom + scrollY')
+        assert end == max(r['bottom'] for r in current)
+
+    assert page.evaluate("""() => {
+        const viewport = document.querySelector('meta[name=viewport]').content;
+        return !/maximum-scale|user-scalable/.test(viewport) &&
+            [...document.querySelectorAll('html,body,summary,button,select')].every(
+                node => getComputedStyle(node).touchAction === 'manipulation');
+    }""")
     for width, columns in [(1280, 3), (900, 2), (703, 2), (702, 1), (390, 1)]:
         page.set_viewport_size({'width': width, 'height': 960})
         rects = boxes()
         assert len({r['x'] for r in rects}) == columns
+        for index in (0, 1, 6):
+            summary = rows.nth(index).locator('summary')
+            summary.click()
+            check_positions(rects, {index})
+            summary.click()
+            assert boxes() == rects
         if columns == 1:
             assert rects[1]['height'] < 92
             assert rects[1]['y'] == rects[0]['bottom'] + (8 if width <= 650 else 10)
@@ -154,13 +206,17 @@ def check_card_grid(page):
         assert rects[columns]['bottom'] == rects[0]['bottom']
         assert rects[2 * columns - 1]['x'] == rects[0]['x']
         assert rects[2 * columns - 1]['y'] == rects[0]['bottom'] + 10
-        for index, span in [(0, 4), (1, 2), (6, 4)]:
-            summary = rows.nth(index).locator('summary')
-            summary.click()
-            opened = boxes()
-            assert opened[index]['height'] >= span * rects[1]['height'] + (span - 1) * 10
-            summary.click()
-            assert boxes() == rects
+        below = 2 * columns - 1
+        for index in (0, 1, below):
+            rows.nth(index).locator('summary').click()
+        check_positions(rects, {0, 1, below})
+        rows.nth(1).get_by_role('button', name='年月を選択').click()
+        check_positions(rects, {0, 1, below})
+        rows.first.locator('summary').click()
+        check_positions(rects, {1, below})
+        for index in (1, below):
+            rows.nth(index).locator('summary').click()
+        assert boxes() == rects
     # A finished card returns to a single slot as soon as the local timer removes its meter.
     page.set_viewport_size({'width': 1280, 'height': 960})
     page.evaluate("""data => {
@@ -303,11 +359,14 @@ with sync_playwright() as playwright:
                         assert page.reload().ok
                         page.locator('#dashboard').wait_for(state='visible')
                         assert calls == ['prepare', 'read', 'resume', 'resume']
+                        if width == 390:
+                            check_gestures(page)
                         second = context.new_page()
                         assert second.goto(origin + '/').ok
                         second.locator('#dashboard').wait_for(state='visible')
                         assert calls[-1] == 'resume'
                         before = calls.copy()
+                        page.bring_to_front()
                         check_related(page)
                         assert calls == before
                         # Exercise the same delivery card across checks without changing its milestone.

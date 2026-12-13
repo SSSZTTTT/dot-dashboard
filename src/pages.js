@@ -127,6 +127,7 @@ function loadGoogle() {
   });
 }
 function resetView() {
+  cardSizes?.disconnect();
   clearTimeout(expiryTimer);
   dashboard.hidden = true;
   clear.hidden = true;
@@ -478,6 +479,30 @@ function runTimeline(row, tracked, finished) {
   }
   return timeline;
 }
+// Preserve the grid's column assignments, including two-row progress cards.
+// Measure unshifted slots so offsets never accumulate between resize events.
+function positionCards(list) {
+  if (!list.childElementCount || list.clientWidth < 660) return;
+  const shifts = new Map();
+  let base = -Infinity, bottom = -Infinity;
+  const positions = Array.from(list.children, slot => {
+    const card = slot.firstElementChild;
+    const {x, bottom:end, height} = slot.getBoundingClientRect();
+    const shift = shifts.get(x) || 0;
+    const extra = Math.max(0, card.getBoundingClientRect().height - height);
+    shifts.set(x, shift + extra);
+    base = Math.max(base, end);
+    bottom = Math.max(bottom, end + shift + extra);
+    return [card, shift];
+  });
+  for (const [card, shift] of positions) card.style.setProperty('--push', shift + 'px');
+  list.style.setProperty('--tail', (bottom - base) + 'px');
+}
+const cardSizes = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(entries => {
+  const lists = new Set(entries.map(entry => entry.target.closest('ul')));
+  for (const list of lists) if (list?.isConnected) positionCards(list);
+});
+
 // Stable sort after filtering so ties retain each view's original order.
 function orderedCards(rows) {
   const rank = row => Number.isSafeInteger(row.order) && row.order >= 0 ? row.order : Infinity;
@@ -504,6 +529,7 @@ function showDashboard(data) {
     const empty = element('p', key === 'progress' ? '進捗記録に表示できる項目がありません。' : '該当するタスクはありません。');
     empty.className = 'empty';
     const container = document.getElementById('tasks');
+    cardSizes?.disconnect();
     container.replaceChildren(rows.length ? list : empty);
     if (key === 'all' && data.completed?.length) {
       const section = element('details');
@@ -516,6 +542,13 @@ function showDashboard(data) {
       container.append(section);
     }
     expireBars();
+    if (cardSizes) for (const grid of container.querySelectorAll('ul')) {
+      grid.classList.add('packed');
+      for (const slot of grid.children) {
+        cardSizes.observe(slot);
+        cardSizes.observe(slot.firstElementChild);
+      }
+    }
   }
   for (const [key, label, rows] of groups) {
     const button = element('button', label + ' ');
