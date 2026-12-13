@@ -1,0 +1,1486 @@
+<!doctype html>
+<html lang="ja" data-mode="pages">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#050608">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<title>Dot ダッシュボード</title>
+<script src="./config.js"></script>
+<style>
+:root{color-scheme:dark;--bg:#050608;--card:#101216;--line:#25292f;--text:#f5f7ff;--sub:#a0a9b9;--blue:#69aaff;--accent:#388aff;--amber:#ffbd66;--red:#ff8686}
+*{box-sizing:border-box}
+html,body,button,summary,a,select{touch-action:manipulation}
+@media(min-width:700px){html{overflow-y:scroll}}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI","Hiragino Sans","Yu Gothic UI",sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:1136px;margin:auto;padding:clamp(14px,3vw,32px) clamp(12px,3vw,28px) 54px}
+h1,h2,h3,p,ul,ol,dl,dd{margin:0;padding:0}
+ul,ol{list-style:none}
+button,summary{color:inherit;background:none;border:0;padding:0;cursor:pointer;font:inherit;-webkit-tap-highlight-color:transparent}
+button{min-height:42px}
+button:disabled{opacity:.55}
+button:focus-visible,summary:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+.toolbar,h1,.controls,.facts,.next,.stage,.meter,.statusline{display:flex;align-items:center}
+.toolbar{justify-content:space-between;gap:4px}
+h1{font-size:clamp(16px,4.6vw,21px);letter-spacing:-.04em;gap:8px;line-height:1.2}
+.brand{display:grid;grid-template-columns:repeat(2,9px);gap:3px;transform:rotate(-12deg);margin:0 4px 0 2px}
+.brand i{height:9px;border-radius:50%;background:var(--accent)}
+.brand i:nth-child(2){background:#a8d3ff}
+.brand i:nth-child(3){background:#1758ba}
+.controls{gap:6px}
+#clear,#refresh{display:grid;place-items:center;width:42px;border-radius:12px;color:var(--sub);border:1px solid var(--line)}
+#refresh{background:#102345;border-color:#1b407a;color:#83bcff}
+#managePins{display:grid;place-items:center;width:42px;border-radius:12px;color:#9dcbff;border:1px solid #284263}
+#pinMessage{color:#a8d3ff;font-size:13px;margin:10px 0 0}
+#pinMessage:empty{display:none}
+#pinDialog{color:var(--text);background:#101721;border:1px solid #2a4469;border-radius:16px;width:min(420px,calc(100% - 22px));padding:14px;max-height:85dvh}
+#pinDialog::backdrop{background:#01040cca}
+#pinDialog h2{font-size:17px}
+#pinDialog p{font-size:12px;color:var(--sub);margin-top:5px}
+#pinRows{max-height:50dvh;overflow:auto;overscroll-behavior:contain;margin:10px -6px}
+.pin-row{display:flex;align-items:center;gap:2px;padding:5px 0;border-top:1px solid #27344a}
+.pin-row span:nth-child(2){flex:1;min-width:0;overflow-wrap:anywhere;font-size:13px}
+.grip{display:grid;place-items:center;touch-action:none;width:30px;height:44px;cursor:grab;color:var(--sub);font-size:20px;user-select:none}
+.pin-row.moving{opacity:.6}
+.pin-row.drop{background:#18335b}
+#pinDialog button{min-height:44px;min-width:44px;padding:0 9px;color:#aad0ff;border-radius:9px;background:#172943}
+#pinDialog button:disabled{opacity:.36}
+.pin-row button{font-size:18px}
+.pin-actions{display:flex;align-items:center;justify-content:flex-end;gap:8px}
+#pinDialog #saveOrder{background:#1b64d5;color:#fff}
+#pinProgress{margin-right:auto;font-size:12px}
+@media(max-width:400px){.toolbar h1{font-size:14px;letter-spacing:-.06em}.toolbar .controls{gap:3px}.brand{display:none}}
+svg{width:18px;height:18px;flex-shrink:0;fill:none;stroke:currentColor;stroke-width:1.85;stroke-linecap:round;stroke-linejoin:round}
+#login{background:#1664df;padding:8px 20px;border-radius:10px;color:white;font-weight:650;margin-top:16px}
+#message{font-size:13px;color:var(--sub);margin-top:14px}
+.facts{gap:16px;flex-wrap:wrap;row-gap:3px}
+.facts span{white-space:nowrap}
+.facts time{margin-left:6px;color:#e1e6f0}
+.note{display:block;color:#929baa;font-size:12px;margin-top:5px}
+#notice{color:var(--amber);margin-top:10px}
+nav{display:flex;gap:6px;margin:18px 0 14px;border-bottom:1px solid var(--line)}
+nav button{display:flex;align-items:center;gap:7px;color:var(--sub);font-size:13px;position:relative;padding:0 13px 9px;font-weight:600}
+nav b{font-size:13px;font-weight:600;font-variant-numeric:tabular-nums}
+nav button[aria-pressed=true]{color:var(--blue)}
+nav button[aria-pressed=true]::after{content:'';position:absolute;bottom:-1px;left:5px;right:5px;height:3px;background:var(--accent);border-radius:6px}
+nav button[data-key=review]:not([aria-pressed=true]) b{color:var(--amber)}
+#tasks ul{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,325px),1fr));gap:10px;align-items:start}
+.highlights:empty{display:none}
+.highlights{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,380px),1fr));gap:10px;margin-bottom:10px}
+.highlights section{min-width:0;border-radius:13px;background:#0e1827;border:1px solid #253a58;padding:10px 13px 4px}
+.highlights h2{color:var(--blue);font-size:12px;font-weight:600}
+.highlights button{display:flex;align-items:center;width:100%;gap:8px;font-size:13px;text-align:left}
+.highlights button+button{border-top:1px solid #21314a}
+.highlights button span{flex:1;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.highlights button b{font-size:12px;font-weight:500;color:#a8d3ff;max-width:56%}
+.highlights .urgent b{color:var(--amber)}
+.highlights svg{transform:rotate(-90deg);width:14px;color:var(--sub)}
+details{background:var(--card);border:1px solid var(--line);border-radius:13px;overflow:hidden}
+details[open]{border-color:#31558b}
+summary{display:block;list-style:none;padding:12px 13px}
+summary::-webkit-details-marker{display:none}
+summary:focus-visible{outline-offset:-3px}
+.statusline{gap:8px;justify-content:space-between;align-items:flex-start}
+#tasks ul>li:has(>.pin){position:relative}
+li:has(>.pin)>details>summary .statusline{padding-right:33px}
+.pin{position:absolute;top:1px;right:1px;display:grid;place-items:center;width:44px;height:44px;color:#909caf;border-radius:12px}
+.pin svg{width:17px;height:17px}
+.pin:hover,.pin[aria-pressed=true]{color:var(--blue)}
+.pin[aria-pressed=true] svg{fill:#2157a1}
+.pin:focus-visible{outline-offset:-4px}
+h3{font-size:14px;line-height:1.5;font-weight:600;overflow-wrap:anywhere}
+.state{flex-shrink:0;color:var(--blue);background:#112442;border-radius:6px;font-size:11px;line-height:20px;padding:0 7px;font-weight:600}
+.state[data-tone=warn]{color:var(--amber);background:#302414}
+.state[data-tone=bad]{color:var(--red);background:#361b22}
+.state[data-tone=idle]{color:#b6becb;background:#202329}
+.next{font-size:12px;color:var(--sub);gap:6px;margin-top:6px}
+.next time{color:#d6dce8}
+.next svg,.stage svg{width:15px;height:15px}
+.next .chev{margin-left:auto;color:#8d98a9}
+summary.has-balance{padding-block:9px}
+.balance{display:flex;align-items:center;gap:4px 7px;flex-wrap:wrap;margin-top:3px;color:var(--sub);font-size:12px}
+.balance strong{font-size:17px;line-height:24px;margin-left:auto;color:#91c6ff;overflow-wrap:anywhere}
+.balance small{padding:1px 5px;border-radius:5px;background:#302414;color:var(--amber);font-size:11px}
+.balance .verified{flex-basis:100%;font-size:11px;font-variant-numeric:tabular-nums}
+.has-balance .next{margin-top:4px}
+details[open]>summary .chev{transform:rotate(180deg)}
+.completed{margin-top:16px;background:transparent;padding:0 8px}
+.completed>summary{display:flex;align-items:center;justify-content:space-between;color:var(--sub);font-size:13px;font-weight:600;margin:0 -8px}
+.completed>ul{--bottom:8px;padding-bottom:8px}
+/* Two 325px columns and their 10px gutter. Leave single-column cards at natural height. */
+#tasks,.completed{container-type:inline-size}
+@container (min-width:660px){
+  #tasks ul{grid-auto-rows:minmax(92px,auto);align-items:stretch}
+  #tasks ul>li{display:grid;grid-template-columns:minmax(0,1fr)}
+  #tasks ul>li:has(.meter){grid-row:span 2}
+  #tasks li>details:not([open])>summary{min-height:100%;align-content:center}
+  /* The grid places closed cards. Expanded content extends below its slot. */
+  #tasks ul.packed{grid-auto-rows:92px;padding-bottom:calc(var(--bottom,0px) + var(--tail,0px))}
+  #tasks ul.packed>li{display:block;min-height:0}
+  #tasks ul.packed>li>details{position:relative;top:var(--push,0px)}
+  #tasks ul.packed>li>.pin{top:calc(1px + var(--push,0px))}
+  #tasks ul.packed>li>details>summary{min-height:90px;align-content:center}
+  #tasks ul.packed>li:has(.meter)>details>summary{min-height:192px}
+}
+.state[data-tone=done]{margin-left:auto;background:#102d39;color:#8de3fa}
+.statusline .chev{width:15px;margin-top:1px;color:var(--sub)}
+.stage,.check{display:flex;align-items:center;gap:4px 6px;flex-wrap:wrap;font-size:12px;line-height:18px;margin-top:9px;color:var(--sub)}
+.stage strong,.stage svg{color:var(--blue)}
+.stage.unknown strong,.stage.unknown svg{color:var(--sub)}
+.check{margin-top:8px}
+.check strong{color:var(--text);font-weight:500}
+.check .warning{color:var(--amber)}
+.log{display:grid;gap:4px;margin-top:10px}
+.log li{color:var(--sub);font-size:12px}
+.log li{display:flex;justify-content:space-between}
+.stage strong{font-weight:600}
+.stage time,.check time{margin-left:auto;color:var(--sub);font-size:11px;white-space:nowrap}
+.meter{gap:4px;margin-top:7px}
+.milestones{display:grid;align-items:start;grid-template-columns:repeat(var(--stops),minmax(0,1fr));gap:0;position:relative;margin:12px -6px 0}
+.rail{position:absolute;inset:5px calc(50% / var(--stops)) auto;height:5px;background:#414c5d;border-radius:6px}
+.fill{display:block;height:100%;border-radius:inherit;background:linear-gradient(90deg,#2169ed,#5bb5ff)}
+.stop{position:relative;display:grid;align-content:start;justify-items:center;gap:5px;font-size:11px;color:#b0bac9;line-height:16px;min-width:0}
+.stop span{max-width:100%;padding:0 2px;text-align:center;overflow-wrap:anywhere;line-break:anywhere;text-wrap:balance}
+.dense .stop{font-size:10px;line-height:14px}
+.stage strong,.log li span{overflow-wrap:anywhere;min-width:0}
+.log time{white-space:nowrap}
+.stop i{display:block;width:11px;height:11px;margin:2px 0;border:2px solid #68768a;background:var(--card);border-radius:50%}
+.stop.recorded i{background:#3f95ff;border-color:#3f95ff}
+.stop.current{color:#84c4ff;font-weight:700}
+.stop.current i{width:15px;height:15px;margin:0;background:#f2f9ff;border:4px solid #419dff;box-shadow:0 0 0 3px #268aff29}
+progress{display:block;width:100%;height:7px;accent-color:var(--accent);border:none;border-radius:6px;overflow:hidden;background:#303846}
+progress::-webkit-progress-bar{background:#303846}
+progress::-webkit-progress-value{background:var(--accent)}
+.path,.run{display:flex;justify-content:space-between;gap:4px;margin-top:7px;color:var(--sub);font-size:11px}
+.path .current{color:var(--blue);font-weight:700}
+.info{border-top:1px solid var(--line);padding:12px 13px;font-size:12px}
+.info p{display:flex;gap:12px;overflow-wrap:anywhere}
+.info p span:first-child{color:var(--sub);flex:none}
+.monthly{display:grid;gap:5px;margin-top:12px;padding:10px 12px;border:1px solid #243958;background:#0e1827;border-radius:10px}
+.month-nav,.month-picker{display:grid;grid-template-columns:44px minmax(0,1fr) 44px;gap:5px}
+.month-picker{grid-template-columns:1.3fr 1fr 48px}
+.monthly button,.monthly select{min-width:0;min-height:44px;color:var(--text);border:1px solid #294569;border-radius:9px;background:#142745;font-size:14px}
+.monthly button{display:flex;align-items:center;justify-content:center;gap:5px;font-weight:600}
+.monthly button:disabled{opacity:.35;cursor:default}
+.monthly button:not(:disabled):hover,.monthly button[aria-expanded=true]{background:#193963}
+.month-nav svg{color:var(--blue)}
+.month-nav button:first-child svg{transform:rotate(90deg)}
+.month-nav button:last-child svg{transform:rotate(-90deg)}
+.month-nav button[aria-expanded=true] svg{transform:rotate(180deg)}
+.monthly select{font-size:16px;padding:2px}
+.monthly select:focus-visible{outline:2px solid var(--blue)}
+.monthly .amounts{display:grid;gap:5px;padding-top:5px}
+.info>.monthly:first-child{margin:0 0 12px}
+.sites{display:grid;gap:8px;padding:5px 0}
+.sites h4,.sites p{margin:0;color:var(--sub);font-size:12px;font-weight:500}
+.sites>div{display:flex;justify-content:space-between;align-items:baseline;gap:8px;font-size:13px}
+.sites span{overflow-wrap:anywhere;min-width:0}
+.sites b{color:#cbe3ff;white-space:nowrap}
+.sites strong{color:#91c6ff;font-size:16px;overflow-wrap:anywhere}
+.monthly .deductions{justify-content:space-between;padding:0 10px;font-size:12px;color:#b7c6da;background:transparent;border-color:#243958}
+.deductions svg{width:15px;height:15px}
+.deductions[aria-expanded=true] svg{transform:rotate(180deg)}
+.monthly .amounts>div{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;overflow-wrap:anywhere}
+.monthly .partial span{color:var(--amber);font-weight:600}
+.monthly .amounts:not(.shopping) div:nth-last-child(2):nth-child(4),.amounts.shopping>div:last-child{padding-top:6px;border-top:1px solid #243958}
+.shopping>div:not(:first-child):not(:last-child){color:#b7c6da}
+.shopping small{display:inline-block;font-size:11px;color:var(--amber);margin-left:6px}
+.monthly strong{color:#90c4ff;font-size:16px}
+.related{display:flex;gap:6px;flex-wrap:wrap;margin-top:12px}
+.related h4{margin:0;flex-basis:100%;font-size:12px;color:var(--sub);font-weight:500}
+.related a{display:inline-flex;align-items:center;gap:6px;max-width:100%;min-height:40px;padding:7px 10px;border-radius:9px;border:1px solid #264774;background:#10203a;color:#9dcbff;text-decoration:none;overflow-wrap:anywhere;font-size:13px}
+.related a:hover,.related a:focus-visible{background:#18335b;outline:1px solid var(--blue)}
+#memos{margin-bottom:10px;padding:10px 13px;border:1px solid #263951;border-radius:13px;background:#0e1724}
+#memos h2{font-size:12px;color:var(--blue);margin:0 0 4px}
+.memo{font-size:13px;color:#c5d1e1;overflow-wrap:anywhere;white-space:pre-line}
+.memo+.memo{margin-top:6px;padding-top:6px;border-top:1px solid var(--line)}
+.info>.memo{margin:9px 0;padding-left:10px;border-left:2px solid #39659e}
+.memo-line{display:flex;align-items:baseline;justify-content:space-between;gap:3px 8px;flex-wrap:wrap}
+.memo b,.memo-line b{font-weight:550;color:#d9e8fb}
+summary>.memo-line{margin-top:6px;padding-left:7px;border-left:2px solid var(--blue);font-size:12px}
+summary>.memo-line b{flex:1 1 86px;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.memo-line time{color:#9dcbff;font-size:12px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.memo a{display:inline-flex;gap:5px;align-items:center;min-height:36px;color:#9dcbff;text-underline-offset:3px}
+.run{margin:10px 0 0;gap:4px}
+.run li{min-width:0}
+.run time,.run li span{display:block;margin-top:2px;font-size:12px;color:#dce3ef}
+.empty{color:var(--sub);text-align:center;padding:40px 0}
+@media(hover:hover){summary:hover,#clear:hover,#refresh:hover{background:#171c24}nav button:hover{color:white}}
+@media(max-width:650px){
+  nav{gap:0;margin:14px 0 12px}
+  nav button{flex:1;padding:0 0 10px;gap:1px;flex-direction:column-reverse;font-size:12px}
+  nav b{font-size:19px;font-weight:650;line-height:1.4}
+  #tasks ul{gap:8px}
+  #message{font-size:12px;margin-top:11px}
+  .facts{gap:2px 12px}
+  .note{font-size:11px}
+  summary{padding:10px 12px}
+}
+@media(max-width:365px){.facts{font-size:11px;gap:4px 8px}.facts time{margin-left:4px}.run time{font-size:11px}.note{font-size:10px}}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div class="toolbar">
+      <h1><span class="brand" aria-hidden="true"><i></i><i></i><i></i><i></i></span>Dot ダッシュボード</h1>
+      <div class="controls">
+        <button id="managePins" aria-label="ピン管理" title="ピン管理" aria-haspopup="dialog" hidden></button>
+        <button id="refresh" aria-label="最新の情報に更新" title="最新の情報に更新" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2 6M20 5v6h-6"/></svg></button>
+        <button id="clear" aria-label="ログアウト" title="ログアウト" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 4H4v16h6M10 12h11m-5-5 5 5-5 5"/></svg></button>
+      </div>
+    </div>
+    <p id="message" role="status">本人確認を待っています。</p>
+    <button id="login" type="button" hidden>Google でログイン</button>
+  </header>
+  <div id="dashboard" hidden>
+    <p id="pinMessage" role="status"></p>
+    <dialog id="pinDialog" aria-labelledby="pinHeading">
+      <h2 id="pinHeading">ピン管理</h2>
+      <p>左のつまみをドラッグするか、上下ボタンで並べ替えます。保存すると他の端末でも更新時に反映されます。</p>
+      <div id="pinRows"></div>
+      <button type="button" id="importPins" hidden>この端末のピンを取り込む</button>
+      <div class="pin-actions">
+        <span id="pinProgress" role="status"></span>
+        <button id="cancelPins" type="button">キャンセル</button>
+        <button id="saveOrder" type="button">保存</button>
+      </div>
+    </dialog>
+    <p id="notice" role="alert" hidden>一部の進捗を表示できません。進捗記録の入力を確認してください。</p>
+    <nav aria-label="絞り込み" id="filters"></nav>
+    <div id="tasks"></div>
+  </div>
+  <noscript>表示には JavaScript が必要です。</noscript>
+</main>
+<script>
+'use strict';
+const messages = {
+  AUTH_REQUIRED: '本人確認ができませんでした。専用の Google アカウントで開いてください。',
+  UNCONFIGURED: '本人用ダッシュボードの接続設定が完了していません。',
+  READ_FAILED: '読み込みに失敗しました。ページを開き直してください。'
+};
+const dateFormatter = new Intl.DateTimeFormat('ja-JP', {
+  timeZone: 'Asia/Tokyo', year: 'numeric', month: '2-digit', day: '2-digit',
+  hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
+});
+const message = document.getElementById('message');
+const dashboard = document.getElementById('dashboard');
+function element(tag, value) {
+  const node = document.createElement(tag);
+  if (value !== undefined) node.textContent = value;
+  return node;
+}
+function unavailable(code) {
+  dashboard.hidden = true;
+  message.textContent = messages[code] || messages.READ_FAILED;
+}
+const login = document.getElementById('login');
+const clear = document.getElementById('clear');
+const refresh = document.getElementById('refresh');
+const filters = document.getElementById('filters');
+let filter = 'all';
+const endpoint = globalThis.DOT_PAGES_CONFIG?.endpoint;
+const storageKey = 'dot-dashboard.session.v1';
+let session;
+let client;
+let generation = 0;
+
+function validSession(token) {
+  return typeof token === 'string' && /^[a-f0-9]{64}$/.test(token);
+}
+
+function storedSession() {
+  try {
+    const value = JSON.parse(localStorage.getItem(storageKey));
+    return value?.endpoint === endpoint && validSession(value.token) ? value.token : undefined;
+  } catch (_) {
+    return undefined;
+  }
+}
+
+function rememberSession(token) {
+  session = validSession(token) ? token : undefined;
+  if (session) {
+    try { localStorage.setItem(storageKey, JSON.stringify({endpoint, token: session})); } catch (_) {}
+  }
+}
+
+function forgetSession(token) {
+  session = undefined;
+  try {
+    if (token && storedSession() === token) localStorage.removeItem(storageKey);
+  } catch (_) {}
+}
+
+function hex(bytes) {
+  return Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
+}
+function random() {
+  return hex(crypto.getRandomValues(new Uint8Array(32)));
+}
+function fromFrame(source, frame) {
+  // HTML Service can run the reply in a nested sandbox frame.
+  for (let depth = 0; source && source !== window && depth < 5; depth++) {
+    if (source === frame.contentWindow) return true;
+    source = source.parent;
+  }
+  return false;
+}
+function request(action, details) {
+  return new Promise((resolve, reject) => {
+    const nonce = random();
+    const frame = document.createElement('iframe');
+    frame.name = 'dot-' + nonce;
+    frame.hidden = true;
+    frame.title = 'Dot 認証応答';
+    const form = document.createElement('form');
+    form.method = 'post';
+    form.action = endpoint;
+    form.target = frame.name;
+    form.hidden = true;
+    const field = document.createElement('input');
+    field.name = 'payload';
+    field.value = JSON.stringify({action, nonce, origin: location.origin, ...details});
+    form.append(field);
+
+    function cleanup() {
+      clearTimeout(timer);
+      window.removeEventListener('message', onReply);
+      frame.remove();
+      form.remove();
+    }
+    function onReply(event) {
+      const googleOrigin = event.origin === 'https://script.google.com' || /^https:\/\/(?:[a-z0-9-]+\.)*googleusercontent\.com$/.test(event.origin);
+      if (!googleOrigin ||
+          !fromFrame(event.source, frame) ||
+          event.data?.type !== 'DOT_DASHBOARD_REPLY' || event.data.nonce !== nonce) return;
+      cleanup();
+      resolve(event.data.result);
+    }
+    const timer = setTimeout(() => {
+      cleanup();
+      reject(new Error('GAS did not reply'));
+    }, 20000);
+    window.addEventListener('message', onReply);
+    document.body.append(frame, form);
+    form.submit();
+    form.remove();
+  });
+}
+function loadGoogle() {
+  if (globalThis.google?.accounts?.oauth2) return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    const script = document.createElement('script');
+    script.src = 'https://accounts.google.com/gsi/client';
+    script.async = true;
+    const timer = setTimeout(() => {
+      script.remove();
+      reject(new Error('Google script timeout'));
+    }, 15000);
+    script.onload = () => {clearTimeout(timer); resolve();};
+    script.onerror = () => {clearTimeout(timer); script.remove(); reject(new Error('Google script failed'));};
+    document.head.append(script);
+  });
+}
+function resetView() {
+  clearPinView();
+  cardSizes?.disconnect();
+  clearTimeout(expiryTimer);
+  dashboard.hidden = true;
+  clear.hidden = true;
+  refresh.hidden = true;
+  filters.replaceChildren();
+  document.getElementById('tasks').replaceChildren();
+}
+
+const workSteps = ['未着手', '進行中', '確認待ち', '完了'];
+function deliverySteps(confirmed) {
+  const steps = [['受付'], ['発送', '発送済み'], ['輸送', '輸送中', '国際輸送']];
+  if (confirmed.some(e => ['国際輸送', '日本到着', '通関中', '通関完了'].includes(e.stage))) {
+    steps.push(['到着・通関', '日本到着', '通関中', '通関完了']);
+  }
+  return [...steps, ['配達', '国内配送', '配達中'], ['完了', '配達完了']];
+}
+
+// The line shows position in the process. Only recorded milestones get a solid dot.
+function milestoneBar(delivery, confirmed, configured) {
+  const custom = Array.isArray(configured) && configured.length >= 2 && configured.length <= 10 &&
+    configured.every(label => typeof label === 'string' && label.trim() && [...label].length <= 12) &&
+    new Set(configured).size === configured.length && confirmed.every(e => configured.includes(e.stage));
+  const steps = custom ? configured.map(label => [label]) :
+    delivery ? deliverySteps(confirmed) : workSteps.map(label => [label]);
+  const current = confirmed[confirmed.length - 1]?.stage;
+  const index = steps.findIndex(step => step.includes(current));
+  const bar = element('div');
+  bar.className = 'meter milestones';
+  if (steps.length >= 7) bar.classList.add('dense');
+  bar.setAttribute('role', 'img');
+  bar.setAttribute('aria-label', (delivery ? '配送' : '作業') + 'の進捗　' +
+    (index < 0 ? '段階は未確認' : current) + '。' + steps.map(step => step[0]).join('、'));
+  bar.style.setProperty('--stops', steps.length);
+  const rail = element('span');
+  rail.className = 'rail';
+  if (index >= 0) {
+    const fill = element('span');
+    fill.className = 'fill';
+    fill.style.width = (index * 100 / (steps.length - 1)) + '%';
+    rail.append(fill);
+  }
+  bar.append(rail);
+  steps.forEach((step, i) => {
+    const stop = element('span');
+    stop.className = 'stop';
+    if (i === index) stop.classList.add('current');
+    else if (confirmed.some(event => step.includes(event.stage))) stop.classList.add('recorded');
+    stop.append(element('i'), element('span', step[0]));
+    bar.append(stop);
+  });
+  return bar;
+}
+const icons = {
+  pushpin: 'M14 3l7 7-3 1-4 4-1 5-9-9 5-1 4-4zM8.5 15.5 3 21',
+  clock: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0M12 7v5l3 2',
+  mail: 'M3 5h18v14H3zM3 6l9 7 9-7',
+  chev: 'M6 9l6 6 6-6',
+  box: 'M3 7l9-5 9 5v10l-9 5-9-5zM3 7l9 5 9-5M12 12v10M7.5 4.5l9 5',
+  work: 'M4 4h16v16H4zM8 12l3 3 5-6'
+};
+function icon(key) {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.setAttribute('class', key);
+  const path = document.createElementNS(svg.namespaceURI, 'path');
+  path.setAttribute('d', icons[key]);
+  svg.append(path);
+  return svg;
+}
+function timestamp(value) {
+  const full = dateFormatter.format(new Date(value));
+  const time = element('time', full.slice(5));
+  time.dateTime = value;
+  time.title = full + ' JST';
+  time.setAttribute('aria-label', time.title);
+  return time;
+}
+function progressView(record, summary, info) {
+  const {kind, stage, at, confirmed} = record;
+  const latest = confirmed[confirmed.length - 1];
+  const delivery = kind === '配送';
+  // A later check can leave the last confirmed milestone and its timestamp unchanged.
+  const line = element('div');
+  line.className = 'stage';
+  line.append(icon(delivery ? 'box' : 'work'), element('span', delivery ? '到達段階' : '作業段階'),
+    element('strong', latest?.stage || '未確認'));
+  if (!latest) line.classList.add('unknown');
+  const counted = !delivery && latest && Number.isInteger(latest.total) && latest.total > 0 &&
+    Number.isInteger(latest.done) && latest.done >= 0 && latest.done <= latest.total;
+  if (counted) line.append(element('span', latest.done + ' / ' + latest.total));
+  if (latest) line.append(timestamp(latest.at));
+  summary.append(line);
+  if (counted) {
+    const meter = element('div');
+    meter.className = 'meter';
+    const bar = element('progress');
+    bar.max = latest.total;
+    bar.value = latest.done;
+    bar.setAttribute('aria-label', '完了数');
+    meter.append(bar);
+    summary.append(meter);
+  }
+  if (!counted || record.steps) summary.append(milestoneBar(delivery, confirmed, record.steps));
+  const check = element('div');
+  check.className = 'check';
+  const outcome = latest && latest.stage === stage ? '段階を確認' : stage || '未確認';
+  const result = element('strong', outcome);
+  if (['取得失敗','要確認','要対応'].includes(stage)) result.className = 'warning';
+  check.append(element('span', '直近の確認'), result, timestamp(at));
+  summary.append(check);
+  if (counted && !record.steps) {
+    const path = element('ol');
+    path.className = 'path';
+    workSteps.forEach(label => {
+      const step = element('li', label);
+      if (label === latest.stage) step.className = 'current';
+      path.append(step);
+    });
+    info.append(path);
+  }
+  const log = element('ol');
+  log.className = 'log';
+  const entries = record.history || (latest?.stage === stage ? confirmed : [...confirmed, record]);
+  for (const event of entries) {
+    const entry = element('li');
+    entry.append(element('span', event.stage), timestamp(event.at));
+    log.append(entry);
+  }
+  info.append(log);
+}
+const completionWindow = 72 * 60 * 60 * 1000;
+const monthlyCards = new WeakMap();
+function showCurrentBalance(balance, now) {
+  const row = monthlyCards.get(balance);
+  const month = new Date(now + 9 * 3600000).toISOString().slice(0, 7);
+  const entry = row.monthly.find(m => m.month === month && m.interim);
+  const checked = row.billingCheckedAt;
+  const known = (checked === undefined || checked.startsWith(month)) && Number.isSafeInteger(entry?.total);
+  balance.replaceChildren(element('span', '今月（' + Number(month.slice(5)) + '月）'));
+  if (known) balance.append(element('small', entry.reported ? '当時の報告額' : '月途中'));
+  const amount = element('strong', known ? yen(entry.total) : '今月は未確認');
+  if (known && Number.isSafeInteger(entry.gross)) amount.setAttribute('aria-label', '差引後合計 ' + amount.textContent);
+  balance.append(amount);
+  if (checked) {
+    const note = element('div', '最終確認 ');
+    note.className = 'verified';
+    note.append(timestamp(checked), ' JST');
+    balance.append(note);
+  }
+  return Date.UTC(Number(month.slice(0,4)), Number(month.slice(5)), 1) - 9 * 3600000;
+}
+let expiryTimer;
+// A local one-shot timer removes only the summary visuals, preserving open details.
+function expireBars() {
+  clearTimeout(expiryTimer);
+  let nearest = Infinity;
+  const now = Date.now();
+  for (const summary of document.querySelectorAll('#tasks summary[data-until]')) {
+    const until = Number(summary.dataset.until);
+    if (until > now) {
+      nearest = Math.min(nearest, until);
+      continue;
+    }
+    summary.querySelectorAll('.stage,.meter,.check').forEach(node => node.remove());
+    delete summary.dataset.until;
+  }
+  for (const balance of document.querySelectorAll('#tasks .balance')) {
+    nearest = Math.min(nearest, showCurrentBalance(balance, now));
+  }
+  for (const memo of document.querySelectorAll('#tasks [data-memo-until]')) {
+    const until = Number(memo.dataset.memoUntil);
+    if (until > now) nearest = Math.min(nearest, until);
+    else memo.remove();
+  }
+  const section = document.getElementById('memos');
+  if (section && !section.querySelector('.memo')) section.remove();
+  const highlights = document.querySelector('#tasks .highlights');
+  if (highlights) nearest = Math.min(nearest, summaryViews.get(highlights)(now));
+  if (Number.isFinite(nearest)) expiryTimer = setTimeout(expireBars, Math.min(nearest - now, 2147483647));
+}
+document.addEventListener('visibilitychange', expireBars);
+window.addEventListener('pageshow', expireBars);
+
+function card(row) {
+  const item = element('li');
+  const details = element('details');
+  const summary = element('summary');
+  const line = element('div');
+  line.className = 'statusline';
+  const tracked = row.progress?.visible === true;
+  const completedAt = tracked ? Date.parse(row.progress.completedAt) : NaN;
+  const finished = Number.isFinite(completedAt);
+  const status = element('span', row.cancelled ? '中止' : tracked ? '実行 · ' + row.label : row.label);
+  status.className = 'state';
+  const reviewRun = row.review && !(tracked && ['ok', 'unchanged'].includes(row.state));
+  status.dataset.tone = row.state === 'failed' ? 'bad' : reviewRun ? 'warn' :
+    row.state === 'not_run' ? 'idle' : 'good';
+  line.append(element('h3', row.title), status);
+  const info = element('div');
+  info.className = 'info';
+  summary.append(line);
+  if (Array.isArray(row.monthly)) {
+    const balance = element('div');
+    balance.className = 'balance';
+    summary.classList.add('has-balance');
+    summary.append(balance);
+    monthlyCards.set(balance, row);
+    info.append(monthlyPanel(row.monthly));
+  }
+  if (finished) {
+    status.textContent = '完了';
+    status.dataset.tone = 'done';
+    line.append(icon('chev'));
+    summary.dataset.until = completedAt + completionWindow;
+    const stamp = element('p');
+    stamp.append(element('span', '完了確認'), timestamp(row.progress.completedAt));
+    info.append(stamp);
+  } else {
+    summary.append(nextCheck(row, tracked));
+  }
+  if (row.frequency) {
+    const frequency = element('p');
+    frequency.append(element('span', '実行頻度'), element('span', row.frequency));
+    info.append(frequency);
+  }
+  if (tracked) progressView(row.progress, summary, info);
+  for (const memo of row.memos || []) appendMemo(info, memo, summary);
+  if (!finished || row.checkedAt) info.append(runTimeline(row, tracked, finished));
+  appendRelated(info, row);
+  details.append(summary, info);
+  item.append(details);
+  return item;
+}
+function externalLink(link) {
+  let url;
+  try { url = new URL(link.url); } catch (_) { return; }
+  if (url.protocol !== 'https:' || url.username || url.password || !link.label) return;
+  const anchor = element('a', link.label);
+  anchor.href = url.href;
+  anchor.target = '_blank';
+  anchor.rel = 'noopener noreferrer';
+  anchor.referrerPolicy = 'no-referrer';
+  const arrow = element('span', '↗');
+  arrow.setAttribute('aria-hidden','true');
+  anchor.append(arrow);
+  return anchor;
+}
+function appendMemo(container, memo, summary) {
+  const line = element('div');
+  line.className = 'memo-line';
+  const heading = element('b', memo.heading || memo.body);
+  line.append(heading);
+  if (memo.deadline) {
+    const until = Date.parse(memo.deadline) + 60000;
+    if (!Number.isFinite(until)) return;
+    line.dataset.memoUntil = until;
+    const time = timestamp(memo.deadline);
+    time.append('まで');
+    time.setAttribute('aria-label', time.title + 'まで');
+    line.append(time);
+  }
+  const detail = element('div');
+  detail.className = 'memo';
+  if (line.dataset.memoUntil) detail.dataset.memoUntil = line.dataset.memoUntil;
+  if (summary) {
+    summary.append(line);
+    detail.append(element('b', heading.textContent));
+  } else detail.append(line);
+  if (memo.body && memo.heading) detail.append(element('div', memo.body));
+  if (memo.url) {
+    const link = externalLink({label:'参照先を開く', url:memo.url});
+    if (link) detail.append(link);
+  }
+  container.append(detail);
+  return detail;
+}
+function appendRelated(info, row) {
+  const links = element('div');
+  links.className = 'related';
+  for (const link of row.links || []) {
+    const anchor = externalLink(link);
+    if (!anchor) continue;
+    links.append(anchor);
+  }
+  if (!links.childElementCount) return;
+  links.prepend(element('h4', '関連リンク'));
+  info.append(links);
+}
+const yen = value => value.toLocaleString('ja-JP') + '円';
+function monthlyPanel(months) {
+  const panel = element('section');
+  panel.className = 'monthly';
+  panel.setAttribute('aria-label', '月別集計');
+  if (!months.length) {
+    const unavailable = element('div', '未集計（集計を取得できませんでした）');
+    unavailable.className = 'amounts';
+    panel.append(unavailable);
+    return panel;
+  }
+  const entries = new Map(months.map(m => [m.month, m]));
+  const initial = months.find(m => Number.isSafeInteger(m.total)) || months[0];
+  const bounds = [...entries.keys()].sort();
+  const first = bounds[0], last = bounds[bounds.length - 1];
+  let selected = initial.month;
+  const controls = element('div');
+  controls.className = 'month-nav';
+  function button(label) {
+    const node = element('button');
+    node.type = 'button';
+    node.setAttribute('aria-label', label);
+    node.append(icon('chev'));
+    return node;
+  }
+  const back = button('前月');
+  const toggle = button('年月を選択');
+  const forward = button('翌月');
+  const title = element('span');
+  toggle.prepend(title);
+  toggle.setAttribute('aria-expanded','false');
+  controls.append(back, toggle, forward);
+  const picker = element('div');
+  picker.className = 'month-picker';
+  picker.hidden = true;
+  const year = element('select');
+  const month = element('select');
+  year.setAttribute('aria-label','集計年');
+  month.setAttribute('aria-label','集計月');
+  for (let y = Number(last.slice(0,4)); y >= Number(first.slice(0,4)); y--) {
+    year.add(new Option(y + '年', String(y)));
+  }
+  const done = element('button', '完了');
+  done.type = 'button';
+  picker.append(year, month, done);
+  const output = element('div');
+  output.className = 'amounts';
+  output.setAttribute('aria-live','polite');
+  output.setAttribute('aria-atomic','true');
+  const sites = element('div');
+  sites.className = 'sites';
+  sites.setAttribute('aria-live', 'polite');
+  const deductions = button('差引の内訳');
+  deductions.className = 'deductions';
+  deductions.prepend(element('span', '差引の内訳'));
+  deductions.addEventListener('click', () => {
+    output.hidden = !output.hidden;
+    deductions.setAttribute('aria-expanded', String(!output.hidden));
+  });
+  panel.append(controls, picker, sites, deductions, output);
+  function line(name, value, tag = 'b') {
+    const item = element('div');
+    item.append(element('span', name), element(tag, value));
+    output.append(item);
+    return item;
+  }
+  function render(key) {
+    if (key < first || key > last) return;
+    selected = key;
+    const [y,m] = key.split('-');
+    title.textContent = y + '年' + Number(m) + '月';
+    toggle.setAttribute('aria-label', title.textContent + '、年月を選択');
+    back.disabled = key === first;
+    forward.disabled = key === last;
+    if (month.value.slice(0,4) !== y) {
+      year.value = y;
+      month.replaceChildren();
+      for (let i = 1; i <= 12; i++) {
+        const value = y + '-' + String(i).padStart(2,'0');
+        if (value >= first && value <= last) month.add(new Option(i + '月',value));
+      }
+    }
+    month.value = key;
+    const entry = entries.get(key);
+    const known = Number.isSafeInteger(entry?.total);
+    sites.replaceChildren();
+    sites.hidden = true;
+    deductions.hidden = true;
+    deductions.setAttribute('aria-expanded', 'false');
+    output.hidden = false;
+    output.replaceChildren();
+    output.classList.remove('shopping');
+    if (!known) {
+      line('合計', '未集計', 'strong');
+      return;
+    }
+    if ([entry.gross, entry.points, entry.vouchers, entry.refunds].every(Number.isSafeInteger)) {
+      sites.hidden = false;
+      if (entry.sites?.length) {
+        const total = element('div');
+        const label = entry.interim ? '月途中' : entry.partial ? '確認できた分' : '';
+        total.append(element('div', '差引後合計' + (label ? '（' + label + '）' : '')), element('strong', yen(entry.total)));
+        sites.append(total, element('h4', 'サイト別合計'));
+        for (const site of entry.sites) {
+          const item = element('div');
+          item.append(element('span', site.name), element('b', yen(site.total)));
+          sites.append(item);
+        }
+        deductions.hidden = false;
+        output.hidden = true;
+      } else {
+        sites.append(element('p', 'サイト別の内訳はありません'));
+      }
+      output.classList.add('shopping');
+      line('差引前合計', yen(entry.gross));
+      for (const [name, amount] of [['利用ポイント', entry.points], ['商品券等', entry.vouchers], ['返金', entry.refunds]]) {
+        line(name, (amount > 0 ? '−' : '') + yen(amount));
+      }
+      const net = line('差引後合計', yen(entry.total), 'strong');
+      if (entry.interim || entry.partial) {
+        net.firstChild.append(element('small', entry.interim ? '月途中' : '確認できた分'));
+      }
+      return;
+    }
+    const label = entry.interim ? '月途中' : entry.partial ? '確認できた分' : entry.reported ? '当時の報告額' : '合計';
+    line(label, yen(entry.total), 'strong');
+    if (entry.partial) output.firstChild.className = 'partial';
+    for (const game of entry.games || []) line(game.name, yen(game.total));
+    if (Number.isSafeInteger(entry.google) && Number.isSafeInteger(entry.apple)) {
+      line('Google Play', yen(entry.google));
+      line('Apple', yen(entry.apple));
+    }
+  }
+  function move(delta) {
+    const [y,m] = selected.split('-').map(Number);
+    render(new Date(Date.UTC(y,m - 1 + delta,1)).toISOString().slice(0,7));
+  }
+  function showPicker(open) {
+    picker.hidden = !open;
+    toggle.setAttribute('aria-expanded',String(open));
+    if (!open) toggle.focus();
+  }
+  back.addEventListener('click', () => move(-1));
+  forward.addEventListener('click', () => move(1));
+  toggle.addEventListener('click', () => showPicker(picker.hidden));
+  done.addEventListener('click', () => showPicker(false));
+  picker.addEventListener('keydown', e => { if (e.key === 'Escape') showPicker(false); });
+  year.addEventListener('change', () => {
+    const key = year.value + selected.slice(4);
+    render(key < first ? first : key > last ? last : key);
+  });
+  month.addEventListener('change', () => render(month.value));
+  render(initial.month);
+  return panel;
+}
+
+function nextCheck(row, tracked) {
+  const next = element('div');
+  next.className = 'next';
+  next.append(icon(row.waiting ? 'mail' : 'clock'));
+  if (row.waiting) next.append('待機中（メール受信時）');
+  else {
+    const label = tracked ? '次回確認' : '次回予定';
+    const value = row.nextAt ? timestamp(row.nextAt) : element('span', '不明');
+    value.setAttribute('aria-label', label + ' ' + (value.title || '不明'));
+    value.title = value.getAttribute('aria-label');
+    next.append(value);
+  }
+  next.append(icon('chev'));
+  return next;
+}
+function runTimeline(row, tracked, finished) {
+  const timeline = element('ol');
+  timeline.className = 'run';
+  timeline.setAttribute('aria-label', '実行状況');
+  const events = [['最終起動', row.lastRunAt, '記録なし'], ['実行結果確認', row.checkedAt, '記録なし']];
+  if (!finished) events.push([tracked ? '次回確認' : '次回予定', row.nextAt, row.waiting ? 'メール待機' : '不明']);
+  for (const [label, value, fallback] of events) {
+    const step = element('li', label);
+    step.append(value ? timestamp(value) : element('span', fallback));
+    timeline.append(step);
+  }
+  return timeline;
+}
+// Preserve the grid's column assignments, including two-row progress cards.
+// Measure unshifted slots so offsets never accumulate between resize events.
+function positionCards(list) {
+  if (!list.childElementCount || list.clientWidth < 660) return;
+  const shifts = new Map();
+  let base = -Infinity, bottom = -Infinity;
+  const positions = Array.from(list.children, slot => {
+    const card = slot.firstElementChild;
+    const {x, bottom:end, height} = slot.getBoundingClientRect();
+    const shift = shifts.get(x) || 0;
+    const extra = Math.max(0, card.getBoundingClientRect().height - height);
+    shifts.set(x, shift + extra);
+    base = Math.max(base, end);
+    bottom = Math.max(bottom, end + shift + extra);
+    return [card, shift];
+  });
+  for (const [card, shift] of positions) card.parentElement.style.setProperty('--push', shift + 'px');
+  list.style.setProperty('--tail', (bottom - base) + 'px');
+}
+const cardSizes = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(entries => {
+  const lists = new Set(entries.map(entry => entry.target.closest('ul')));
+  for (const list of lists) if (list?.isConnected) positionCards(list);
+});
+
+const pinKey = 'dot-dashboard.pins.v1';
+function readPins() {
+  try {
+    return new Set(JSON.parse(localStorage.getItem(pinKey) || '[]').filter(validSession));
+  } catch (_) {
+    return new Set();
+  }
+}
+let pins = readPins();
+const managePins = document.getElementById('managePins');
+const pinDialog = document.getElementById('pinDialog');
+const pinRows = document.getElementById('pinRows');
+const pinMessage = document.getElementById('pinMessage');
+const saveOrder = document.getElementById('saveOrder');
+const importPins = document.getElementById('importPins');
+managePins.append(icon('pushpin'));
+let syncPins;
+let draft = [];
+
+function clearPinView() {
+  syncPins = undefined;
+  pins = new Set();
+  draft = [];
+  managePins.hidden = true;
+  pinMessage.textContent = '';
+  document.getElementById('pinProgress').textContent = '';
+  for (const button of pinDialog.querySelectorAll('button')) button.disabled = false;
+  pinDialog.close();
+  pinRows.replaceChildren();
+}
+function initPinView(data) {
+  clearPinView();
+  pins = new Set();
+  if (data.pins === undefined) { pins = readPins(); return; }
+  const names = new Map(data.tasks.filter(t => validSession(t.key)).map(t => [t.key,t.title]));
+  const state = data.pins;
+  if (!state || !Number.isSafeInteger(state.version) || !Array.isArray(state.keys)) {
+    syncPins = {blocked:true};
+    pinMessage.textContent = 'ピン設定を取得できませんでした。更新してください。';
+    return;
+  }
+  const previous = readPins();
+  const local = orderedCards(data.tasks).map(t=>t.key).filter(key=>previous.has(key));
+  syncPins = {names,version:state.version,local:state.version === 0 ? local : []};
+  pins = new Set(state.keys.filter(key=>names.has(key)));
+  managePins.hidden = false;
+  managePins.disabled = false;
+  if (syncPins.local.length) pinMessage.textContent = '以前のピンがあります。ピン管理から取り込めます。';
+}
+function pinBusy(busy) {
+  managePins.disabled = busy;
+  for (const button of document.querySelectorAll('#tasks .pin,#pinDialog button')) button.disabled = busy;
+}
+function showPinOrder(focusIndex) {
+  pinRows.replaceChildren();
+  importPins.hidden = !syncPins.local.length;
+  if (!draft.length) pinRows.append(element('p','ピン留めしたカードはありません。'));
+  function move(from,to) {
+    draft.splice(to,0,draft.splice(from,1)[0]);
+    showPinOrder(to);
+  }
+  draft.forEach((key,index) => {
+    const row = element('div');
+    row.className = 'pin-row';
+    row.tabIndex = -1;
+    const title = syncPins.names.get(key);
+    const handle = element('span','⠿');
+    handle.className = 'grip';
+    handle.setAttribute('aria-hidden','true');
+    row.append(handle,element('span',title));
+    function action(symbol,label,disabled,click) {
+      const button = element('button',symbol);
+      button.type = 'button';
+      button.setAttribute('aria-label',title + 'を' + label);
+      button.disabled = disabled;
+      button.addEventListener('click',click);
+      row.append(button);
+    }
+    action('↑','上へ', index === 0,()=>move(index,index-1));
+    action('↓','下へ', index === draft.length-1,()=>move(index,index+1));
+    action('×','解除',false,()=>{draft.splice(index,1);showPinOrder(Math.min(index,draft.length-1));});
+    let to;
+    handle.onpointerdown = event => {
+      if (event.button !== 0 || syncPins?.busy) return;
+      handle.setPointerCapture(event.pointerId);
+      to = index;
+      row.classList.add('moving');
+    };
+    handle.onpointermove = event => {
+      if (!handle.hasPointerCapture(event.pointerId)) return;
+      const target = document.elementFromPoint(event.clientX,event.clientY)?.closest('.pin-row');
+      if (!target) return;
+      to = Array.from(pinRows.children).indexOf(target);
+      for (const el of pinRows.children) el.classList.toggle('drop', el === target);
+    };
+    handle.onpointerup = event => {
+      if (handle.hasPointerCapture(event.pointerId) && to >= 0) move(index,to);
+    };
+    handle.onpointercancel = () => showPinOrder(index);
+    pinRows.append(row);
+  });
+  if (focusIndex >= 0) pinRows.children[focusIndex]?.focus();
+  saveOrder.disabled = JSON.stringify(draft) === JSON.stringify([...pins]);
+}
+function openPinDialog(addKey) {
+  draft = [...pins];
+  if (typeof addKey === 'string' && syncPins.names.has(addKey)) draft.push(addKey);
+  showPinOrder();
+  pinDialog.showModal();
+}
+managePins.addEventListener('click', () => openPinDialog());
+importPins.addEventListener('click', () => {
+  if (syncPins.version === 0) {
+    draft = [...new Set([...draft,...syncPins.local])];
+    showPinOrder();
+  }
+});
+document.getElementById('cancelPins').addEventListener('click',()=>pinDialog.close());
+pinDialog.addEventListener('cancel', event => { if (syncPins?.busy) event.preventDefault(); });
+saveOrder.addEventListener('click',()=>savePins(draft));
+
+async function savePins(keys) {
+  const state = syncPins;
+  if (!state || state.busy || state.blocked || !session) return;
+  if (keys.length > 50) {
+    pinDialog.close();
+    pinMessage.textContent = 'ピン留めは50件までです。';
+    return;
+  }
+  state.busy = true;
+  pinBusy(true);
+  pinMessage.textContent = 'ピンを保存中…';
+  const notice = document.getElementById('pinProgress');
+  notice.textContent = '保存中…';
+  try {
+    const result = await request('savePins',{token:session,version:state.version,keys});
+    if (syncPins !== state) return;
+    if (result?.code === 'AUTH_REQUIRED') {resetView(); void restoreSession(); return;}
+    if (!result?.ok && result?.code !== 'PIN_CONFLICT') throw Error();
+    const check = await request('readPins',{token:session});
+    if (syncPins !== state) return;
+    if (check?.code === 'AUTH_REQUIRED') {resetView(); void restoreSession(); return;}
+    if (!check?.ok || !Array.isArray(check.pins?.keys) || !Number.isSafeInteger(check.pins.version)) throw Error();
+    const remote = check.pins;
+    const confirmed = result.ok && result.version === remote.version && JSON.stringify(keys) === JSON.stringify(remote.keys);
+    state.version = remote.version;
+    state.local = [];
+    pins = new Set(remote.keys.filter(key=>state.names.has(key)));
+    if (remote.keys.length !== pins.size) state.blocked = true;
+    const list = document.querySelector('#tasks > ul');
+    if (list) arrangePins(list);
+    pinMessage.textContent = confirmed ? 'ピンを保存しました。' :
+      '別の端末で変更されました。最新の設定を読み込みました。確認してからもう一度操作してください。';
+    if (state.blocked) pinMessage.textContent = 'カードの構成が変わりました。更新してからピンを確認してください。';
+    if (confirmed) try { localStorage.removeItem(pinKey); } catch (_) {}
+  } catch (_) {
+    if (syncPins !== state) return;
+    state.blocked = true;
+    pinMessage.textContent = 'ピンの保存結果を確認できません。更新してからもう一度お試しください。';
+  } finally {
+    if (syncPins === state) {
+      notice.textContent = '';
+      pinDialog.close();
+      state.busy = false;
+      pinBusy(false);
+      if (state.blocked) {
+        managePins.disabled = true;
+        for (const button of document.querySelectorAll('#tasks .pin')) button.disabled = true;
+      }
+      if (state.blocked || pinMessage.textContent !== 'ピンを保存しました。') pinMessage.scrollIntoView({block:'nearest'});
+    }
+  }
+}
+function arrangePins(list) {
+  const rank = new Map([...pins].map((key,i) => [key,i]));
+  const priority = item => syncPins ? rank.get(item.cardKey) ?? Infinity : Number(!pins.has(item.cardKey));
+  const sorted = [...list.children].sort((a,b) =>
+    priority(a) - priority(b) || a.baseIndex - b.baseIndex);
+  sorted.forEach((item,i) => {
+    const button = item.querySelector('.pin');
+    if (button) {
+      const pinned = pins.has(item.cardKey);
+      button.setAttribute('aria-pressed', String(pinned));
+      button.title = pinned ? 'ピン留めを解除' : 'ピン留め';
+    }
+    if (list.children[i] !== item) list.insertBefore(item, list.children[i]);
+  });
+  positionCards(list);
+}
+function addPin(list, item, row) {
+  item.baseIndex = list.children.length;
+  if (!validSession(row.key)) return;
+  item.cardKey = row.key;
+  const button = element('button');
+  button.className = 'pin';
+  button.type = 'button';
+  button.setAttribute('aria-label', row.title + 'をピン留め');
+  button.append(icon('pushpin'));
+  button.disabled = !!(syncPins?.busy || syncPins?.blocked);
+  button.addEventListener('click', () => {
+    if (syncPins) {
+      if (syncPins.local?.length) { openPinDialog(row.key); return; }
+      const next = new Set(pins);
+      if (next.has(row.key)) next.delete(row.key);
+      else next.add(row.key);
+      void savePins([...next]);
+      return;
+    }
+    if (pins.has(row.key)) pins.delete(row.key);
+    else pins.add(row.key);
+    try { localStorage.setItem(pinKey, JSON.stringify([...pins])); } catch (_) {}
+    arrangePins(list);
+    button.focus({preventScroll:true});
+  });
+  item.append(button);
+}
+window.addEventListener('storage', event => {
+  if (syncPins || (event.key !== pinKey && event.key !== null)) return;
+  pins = readPins();
+  const list = document.querySelector('#tasks > ul');
+  if (list) arrangePins(list);
+});
+
+// Stable sort after filtering so ties retain each view's original order.
+function orderedCards(rows) {
+  const rank = row => Number.isSafeInteger(row.order) && row.order >= 0 ? row.order : Infinity;
+  return [...rows].sort((a, b) => rank(a) === rank(b) ? 0 : rank(a) - rank(b));
+}
+const comparisonKey = 'dot-dashboard.comparison.v1';
+const recentWindow = 30 * 60 * 1000;
+const summaryViews = new WeakMap();
+
+// Compare only signed fields. A missing field never replaces the last known fingerprint.
+function recentChanges(data) {
+  let saved;
+  try { saved = JSON.parse(localStorage.getItem(comparisonKey)); } catch (_) {}
+  const fetched = Date.parse(data.fetchedAt);
+  const now = Date.now();
+  const newer = !Number.isFinite(saved?.fetched) || fetched >= saved.fetched;
+  const rows = {};
+  const changes = new Map();
+  for (const task of data.tasks) {
+    if (!validSession(task.key)) continue;
+    const current = task.comparison || {};
+    const old = saved?.rows?.[task.key] || {};
+    const record = {};
+    const labels = [];
+    function compare(name, value, changed, label) {
+      const before = old[name];
+      const known = validSession(value);
+      const mark = known ? value : before;
+      if (!validSession(mark)) return;
+      record[name] = mark;
+      const until = changed && newer ? now + recentWindow : mark === before ? old[name+'Until'] : 0;
+      if (Number.isFinite(until) && until > now) {
+        record[name+'Until'] = until;
+        if (known) labels.push(label);
+      }
+    }
+    compare('stage',current.stage,validSession(old.stage) && current.earlier?.includes(old.stage),'配送が進行');
+    const amount = validSession(current.period) && validSession(current.amount);
+    compare('amount',amount ? current.amount : undefined,
+      amount && old.period === current.period && validSession(old.amount) && current.amount !== old.amount,'金額変更');
+    if (amount) record.period = current.period;
+    else if (validSession(old.period)) record.period = old.period;
+    const oldLinks = Array.isArray(old.links) ? old.links.filter(validSession) : null;
+    const links = Array.isArray(current.links) ? current.links.filter(validSession) : null;
+    if (links || oldLinks) {
+      record.links = [...new Set([...(oldLinks || []),...(links || [])])].slice(-100);
+      const added = newer && oldLinks && links?.find(value => !oldLinks.includes(value));
+      const mark = added || old.added;
+      const until = added ? now + recentWindow : old.linkUntil;
+      if (validSession(mark) && Number.isFinite(until) && until > now) {
+        record.added = mark;
+        record.linkUntil = until;
+        if (links?.includes(mark)) labels.push('リンク追加');
+      }
+    }
+    rows[task.key] = record;
+    if (labels.length && !task.cancelled) changes.set(task,labels);
+  }
+  if (newer && Object.keys(rows).length) {
+    try { localStorage.setItem(comparisonKey, JSON.stringify({fetched,rows})); } catch (_) {}
+  }
+  return changes;
+}
+
+function setupHighlights(container, data, targets, changes) {
+  const box = element('div');
+  box.className = 'highlights';
+  container.prepend(box);
+  function group(title, entries) {
+    const section = element('section');
+    section.append(element('h2',title));
+    for (const {target,text,label} of entries) {
+      const button = element('button');
+      button.type = 'button';
+      button.append(element('span',text), element('b',label), icon('chev'));
+      button.addEventListener('click', () => {
+        const details = target.querySelector('details');
+        if (details) details.open = true;
+        const focus = details?.querySelector('summary') || target;
+        if (!details) focus.tabIndex = -1;
+        focus.focus({preventScroll:true});
+        requestAnimationFrame(() => focus.scrollIntoView({block:'center'}));
+      });
+      section.append(button);
+    }
+    return section;
+  }
+  const updated = [...changes].map(([task,labels]) =>
+    ({target:targets.get(task),text:task.title,label:labels.join('・')}));
+  if (updated.length) box.append(group('前回開いてからの変更',updated));
+  const windowMs = 5 * 86400000;
+  let previous = '';
+  summaryViews.set(box, now => {
+    const urgent = [];
+    let next = Infinity;
+    function deadline(memo, target) {
+      if (!memo.deadline || !target) return;
+      const at = Date.parse(memo.deadline);
+      if (!Number.isFinite(at) || at + 60000 <= now) return;
+      if (at > now + windowMs) {
+        next = Math.min(next, at - windowMs);
+        return;
+      }
+      urgent.push({target,at,text:memo.heading || memo.body,label:dateFormatter.format(at).slice(5) + 'まで'});
+    }
+    for (const task of data.tasks) {
+      if (task.cancelled || task.progress?.completedAt) continue;
+      const target = targets.get(task);
+      for (const memo of task.memos || []) deadline(memo,target);
+      const action = task.action || task.progress?.stage;
+      if (['要対応','要確認'].includes(action)) {
+        urgent.push({target,at:Infinity,text:task.title,label:action});
+      }
+    }
+    for (const memo of data.memos || []) deadline(memo,targets.get(memo));
+    const top = urgent.sort((a,b) => a.at - b.at).slice(0,3);
+    const signature = JSON.stringify(top.map(e => [e.text,e.label,e.at]));
+    if (signature !== previous) {
+      box.querySelector('.urgent')?.remove();
+      if (top.length) {
+        const section = group('要対応・期限が近いもの',top);
+        section.className = 'urgent';
+        box.prepend(section);
+      }
+      previous = signature;
+    }
+    return next;
+  });
+}
+
+function showDashboard(data) {
+  if (!Array.isArray(data?.tasks) || !Number.isFinite(Date.parse(data.fetchedAt)) ||
+      !Number.isFinite(Date.parse(data.reflectedAt))) throw new Error('Expected task list');
+  initPinView(data);
+  const changes = recentChanges(data);
+  const groups = [
+    ['all', 'すべて', data.tasks],
+    ['review', '要確認', data.tasks.filter(row => row.review)],
+    ['progress', '進捗', data.tasks.filter(row => row.progress?.visible === true)
+      .sort((a,b) => Date.parse(b.progress.at) - Date.parse(a.progress.at))],
+    ['upcoming', '次回予定', data.tasks.filter(row => row.nextAt)
+      .sort((a, b) => Date.parse(a.nextAt) - Date.parse(b.nextAt))],
+    ['waiting', '待機中', data.tasks.filter(row => row.waiting)]
+  ];
+  filters.replaceChildren();
+  function select(key, rows) {
+    filter = key;
+    for (const button of filters.children) button.setAttribute('aria-pressed', String(button.dataset.key === key));
+    const list = element('ul');
+    const targets = new Map();
+    for (const row of orderedCards(rows)) {
+      const item = card(row);
+      targets.set(row,item);
+      addPin(list, item, row);
+      list.append(item);
+    }
+    arrangePins(list);
+    const empty = element('p', key === 'progress' ? '進捗記録に表示できる項目がありません。' : '該当するタスクはありません。');
+    empty.className = 'empty';
+    const container = document.getElementById('tasks');
+    cardSizes?.disconnect();
+    container.replaceChildren(rows.length ? list : empty);
+    if (key === 'all' && data.memos?.length) {
+      const section = element('section');
+      section.id = 'memos';
+      section.append(element('h2', 'メモ'));
+      for (const memo of data.memos) targets.set(memo,appendMemo(section, memo));
+      container.prepend(section);
+    }
+    if (key === 'all') setupHighlights(container, data, targets, changes);
+    if (key === 'all' && data.completed?.length) {
+      const section = element('details');
+      section.className = 'completed';
+      const toggle = element('summary', '完了 ' + data.completed.length);
+      toggle.append(icon('chev'));
+      const archive = element('ul');
+      for (const row of orderedCards(data.completed)) archive.append(card(row));
+      section.append(toggle, archive);
+      container.append(section);
+    }
+    expireBars();
+    if (cardSizes) for (const grid of container.querySelectorAll('ul')) {
+      grid.classList.add('packed');
+      for (const slot of grid.children) {
+        cardSizes.observe(slot);
+        cardSizes.observe(slot.firstElementChild);
+      }
+    }
+  }
+  for (const [key, label, rows] of groups) {
+    const button = element('button', label + ' ');
+    button.append(element('b', rows.length));
+    button.setAttribute('aria-label', label + ' ' + rows.length);
+    button.dataset.key = key;
+    button.addEventListener('click', () => select(key, rows));
+    filters.append(button);
+  }
+  select(filter, groups.find(group => group[0] === filter)[2]);
+  const facts = element('span');
+  facts.className = 'facts';
+  for (const [name, at] of [['シート最終反映', data.reflectedAt], ['画面取得', data.fetchedAt]]) {
+    const fact = element('span', name);
+    fact.append(timestamp(at));
+    facts.append(fact);
+  }
+  const note = element('span', '予定・結果はシート反映時点 ｜ 毎日 03:00 差分更新（JST）');
+  note.className = 'note';
+  message.replaceChildren(facts, note);
+  document.getElementById('notice').hidden = data.progressComplete !== false;
+  dashboard.hidden = false;
+  refresh.hidden = false;
+  clear.hidden = false;
+  login.hidden = true;
+}
+
+async function restoreSession() {
+  const token = storedSession() || session;
+  if (!token) return prepare();
+
+  const current = ++generation;
+  session = token;
+  client = undefined;
+  login.hidden = true;
+  message.textContent = 'ログイン状態を確認しています…';
+  try {
+    const result = await request('resume', {token});
+    if (current !== generation) return;
+    if (result?.code === 'AUTH_REQUIRED') {
+      forgetSession(token);
+      return prepare();
+    }
+    if (!result?.ok) throw new Error('Could not restore session');
+    showDashboard(result.data);
+  } catch (_) {
+    if (current !== generation) return;
+    resetView();
+    unavailable('READ_FAILED');
+    login.textContent = '再試行';
+    login.hidden = false;
+    login.disabled = false;
+    clear.hidden = false;
+  }
+}
+
+async function prepare() {
+  const current = ++generation;
+  client = undefined;
+  login.textContent = 'Google でログイン';
+  login.hidden = false;
+  login.disabled = true;
+  message.textContent = 'Google ログインを準備しています…';
+  try {
+    const bindingSecret = random();
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(bindingSecret));
+    const [challenge] = await Promise.all([request('prepare', {binding: hex(new Uint8Array(digest))}), loadGoogle()]);
+    if (current !== generation) return;
+    if (!challenge?.ok || !challenge.clientId || !challenge.state) {
+      unavailable(challenge?.code || 'UNCONFIGURED');
+      return;
+    }
+    client = google.accounts.oauth2.initCodeClient({
+      client_id: challenge.clientId,
+      scope: 'openid email',
+      include_granted_scopes: false,
+      ux_mode: 'popup',
+      select_account: true,
+      state: challenge.state,
+      callback: async response => {
+        if (current !== generation) return;
+        client = undefined;
+        if (response.error || response.state !== challenge.state || !response.code) {
+          unavailable('AUTH_REQUIRED');
+          login.disabled = false;
+          return;
+        }
+        message.textContent = '本人確認と読み込みを行っています…';
+        try {
+          const result = await request('read', {code: response.code, state: challenge.state, bindingSecret});
+          if (current !== generation) return;
+          if (!result?.ok) {
+            unavailable(result?.code);
+          } else {
+            rememberSession(result.token);
+            showDashboard(result.data);
+          }
+        } catch (_) {
+          if (current !== generation) return;
+          resetView();
+          unavailable('READ_FAILED');
+        } finally {
+          if (current === generation) login.disabled = false;
+        }
+      },
+      error_callback: () => {
+        if (current !== generation) return;
+        client = undefined;
+        unavailable('AUTH_REQUIRED');
+        login.disabled = false;
+      }
+    });
+    message.textContent = 'Google アカウントで本人確認してください。';
+  } catch (_) {
+    if (current === generation) message.textContent = 'ログインを準備できませんでした。接続設定を確認して再試行してください。';
+  } finally {
+    if (current === generation) login.disabled = false;
+  }
+}
+
+async function logout() {
+  const token = session;
+  const current = ++generation;
+  client = undefined;
+  forgetSession(token);
+  resetView();
+  message.textContent = 'ログアウトしています…';
+  try {
+    if (token && !(await request('logout', {token}))?.ok) throw new Error('Logout failed');
+  } catch (_) {
+    if (current !== generation) return;
+    message.textContent = 'このブラウザーのログイン情報を消去しました。GASでのログアウトを確認できませんでした。';
+    login.textContent = 'Google でログイン';
+    login.hidden = false;
+    login.disabled = false;
+    return;
+  }
+  if (current === generation) void prepare();
+}
+
+function initPages() {
+  if (window.top !== window || location.protocol !== 'https:' ||
+      !/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(endpoint || '')) {
+    unavailable('UNCONFIGURED');
+    return;
+  }
+  login.addEventListener('click', () => {
+    if (!client) {
+      void restoreSession();
+      return;
+    }
+    login.disabled = true;
+    try {
+      client.requestCode();
+    } catch (_) {
+      client = undefined;
+      unavailable('AUTH_REQUIRED');
+      login.disabled = false;
+    }
+  });
+  clear.addEventListener('click', logout);
+  refresh.addEventListener('click', () => {
+    resetView();
+    void restoreSession();
+  });
+  window.addEventListener('storage', event => {
+    if ((event.key === storageKey || event.key === null) && session && storedSession() !== session) {
+      session = undefined;
+      resetView();
+      void restoreSession();
+    }
+  });
+  window.addEventListener('pagehide', () => {
+    generation++;
+    client = undefined;
+    resetView();
+  });
+  window.addEventListener('pageshow', event => {
+    if (event.persisted) {
+      resetView();
+      void restoreSession();
+    }
+  });
+  void restoreSession();
+}
+
+initPages();
+</script>
+</body>
+</html>
