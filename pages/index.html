@@ -34,8 +34,8 @@ h1{font-size:clamp(16px,4.6vw,21px);letter-spacing:-.04em;gap:8px;line-height:1.
 #managePins{display:grid;place-items:center;width:42px;border-radius:12px;color:#9dcbff;border:1px solid #284263}
 #pinMessage{color:#a8d3ff;font-size:13px;margin:10px 0 0}
 #pinMessage:empty{display:none}
-#pinDialog{color:var(--text);background:#101721;border:1px solid #2a4469;border-radius:16px;width:min(420px,calc(100% - 22px));padding:14px;max-height:85dvh}
-#pinDialog::backdrop{background:#01040cca}
+#personal,#pinDialog{color:var(--text);background:#101721;border:1px solid #2a4469;border-radius:16px;width:min(420px,calc(100% - 22px));padding:14px;max-height:85dvh}
+#personal::backdrop,#pinDialog::backdrop{background:#01040cca}
 #pinDialog h2{font-size:17px}
 #pinDialog p{font-size:12px;color:var(--sub);margin-top:5px}
 #pinRows{max-height:50dvh;overflow:auto;overscroll-behavior:contain;margin:10px -6px}
@@ -105,11 +105,11 @@ summary.has-balance{padding-block:9px}
 .balance .verified{flex-basis:100%;font-size:11px;font-variant-numeric:tabular-nums}
 .has-balance .next{margin-top:4px}
 details[open]>summary .chev{transform:rotate(180deg)}
-.completed{margin-top:16px;background:transparent;padding:0 8px}
-.completed>summary{display:flex;align-items:center;justify-content:space-between;color:var(--sub);font-size:13px;font-weight:600;margin:0 -8px}
-.completed>ul{--bottom:8px;padding-bottom:8px}
+:is(.completed,.routine){margin-top:16px;background:transparent;padding:0 8px}
+:is(.completed,.routine)>summary{display:flex;align-items:center;justify-content:space-between;color:var(--sub);font-size:13px;font-weight:600;margin:0 -8px}
+:is(.completed,.routine)>ul{--bottom:8px;padding-bottom:8px}
 /* Two 325px columns and their 10px gutter. Leave single-column cards at natural height. */
-#tasks,.completed{container-type:inline-size}
+#tasks,:is(.completed,.routine){container-type:inline-size}
 @container (min-width:660px){
   #tasks ul{grid-auto-rows:minmax(92px,auto);align-items:stretch}
   #tasks ul>li{display:grid;grid-template-columns:minmax(0,1fr)}
@@ -225,18 +225,16 @@ summary>.memo-line b{flex:1 1 86px;min-width:0;white-space:nowrap;overflow:hidde
 .recent-actions{align-items:center;gap:6px}
 .recent-actions [role=status]{font-size:12px;color:var(--amber);overflow-wrap:anywhere}
 .recent-actions button{flex-shrink:0}
-#personal{margin-top:18px}
-#personal h2,.own-row,.own-actions{display:flex;align-items:center;gap:8px}
-#personal h2{font-size:16px;justify-content:space-between;margin-bottom:8px}
-#personal button{font-size:14px;min-height:44px;padding:0 12px;background:#172943;color:#abd2ff;border-radius:10px;white-space:nowrap}
-#personal button.primary{background:#1756ad;color:white}
-.own-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,345px),1fr));gap:8px}
-.own-row,#personal form{padding:12px;border-radius:14px;border:1px solid var(--line);background:var(--card)}
-.own-row>div{flex:1;min-width:0;overflow-wrap:anywhere}
-.own-row small{color:var(--blue);display:block}
-.own-row small[data-active=true]{color:var(--amber)}
-.own-row p{white-space:pre-wrap;color:var(--sub);font-size:13px;margin-top:4px}
-#personal .completed{margin-top:8px}
+#personal h2{font-size:16px;margin-bottom:8px}
+#personal button,.manual button,#addTask{font-size:14px;min-height:44px;padding:0 12px;background:#172943;color:#abd2ff;border-radius:10px;white-space:nowrap}
+#personal button.primary,.manual button.primary{background:#1756ad;color:white}
+#addTask{display:block;margin:0 0 10px auto}
+.manual .state{margin-left:auto}
+.manual .info p{display:block;white-space:pre-wrap;user-select:text;-webkit-user-select:text;font-size:14px;line-height:1.7;margin-bottom:10px}
+.manual .chev{flex:none}
+.own-actions{display:flex;gap:8px}
+#taskStatus{color:var(--amber);text-align:right}
+#personal small{overflow-wrap:anywhere}
 #personal form{display:grid;gap:10px;margin-bottom:10px}
 #personal :is(input,select,textarea){width:100%;min-width:0;display:block;background:var(--bg);color:inherit;border:1px solid #364456;border-radius:8px;padding:10px;font:inherit;font-size:16px}
 #personal label{font-size:13px;color:var(--sub)}
@@ -272,8 +270,10 @@ summary>.memo-line b{flex:1 1 86px;min-width:0;white-space:nowrap;overflow:hidde
       </div>
     </dialog>
     <p id="notice" role="alert" hidden>一部の進捗を表示できません。進捗記録の入力を確認してください。</p>
-    <section id="personal" aria-label="自分のタスク" hidden></section>
+    <dialog id="personal" aria-labelledby="editTitle"></dialog>
     <nav aria-label="絞り込み" id="filters"></nav>
+    <button id="addTask" hidden>＋ タスクを追加</button>
+    <p id="taskStatus" role="status"></p>
     <div id="tasks"></div>
   </div>
   <noscript>表示には JavaScript が必要です。</noscript>
@@ -409,7 +409,11 @@ function loadGoogle() {
   });
 }
 function resetView() {
+  personal.close();
   personal.replaceChildren();
+  addTask.hidden = true;
+  addTask.onclick = null;
+  taskStatus.textContent = '';
   clearPinView();
   cardSizes?.disconnect();
   clearTimeout(expiryTimer);
@@ -1272,7 +1276,7 @@ function setupHighlights(container, data, targets, recent) {
       button.type = 'button';
       button.append(element('span',text), element('b',label), icon('chev'));
       button.addEventListener('click', () => {
-        const fold = target.closest('.routine');
+        const fold = target.closest('.routine,.completed');
         if (fold) fold.open = true;
         const details = target.querySelector('details');
         if (details) details.open = true;
@@ -1374,22 +1378,19 @@ function setupHighlights(container, data, targets, recent) {
 }
 
 const personal = document.getElementById('personal');
-function showPersonal(rows, keepOpen=false) {
-  personal.replaceChildren();
-  personal.hidden = rows === undefined;
-  if (personal.hidden) return;
-  const heading = element('h2','自分のタスク');
+const addTask = document.getElementById('addTask');
+const taskStatus = document.getElementById('taskStatus');
+function personalView(data, redraw) {
   const notice = element('p');
   notice.setAttribute('role','status');
-  personal.append(heading,notice);
-  if (!Array.isArray(rows)) {
-    notice.textContent = '自分のタスクを取得できません。更新して再確認してください。';
-    return;
-  }
-  const active = element('div'), done = element('div'), archive = element('details');
-  active.className = done.className = 'own-grid';
-  archive.className = 'completed';
-  archive.open = keepOpen;
+  const current = generation;
+  let busy = false;
+  taskStatus.textContent = data.personal === null ? '手動タスクを取得できません。更新して再確認してください。' : '';
+  addTask.hidden = !Array.isArray(data.personal);
+  addTask.disabled = false;
+  addTask.onclick = ()=>edit(null);
+  personal.oncancel = e=>{ if (busy) e.preventDefault(); };
+  personal.onclose = ()=>personal.replaceChildren();
   function action(label,click) {
     const button = element('button',label);
     button.type = 'button';
@@ -1397,20 +1398,33 @@ function showPersonal(rows, keepOpen=false) {
     return button;
   }
   async function save(row,title,state,memo) {
-    const controls = personal.querySelectorAll('button,input,select,textarea');
-    controls.forEach(el=>el.disabled=true);
-    notice.textContent = '保存中…';
+    if (busy) return;
+    busy = true;
+    const status = personal.open ? notice : taskStatus;
+    function disable(value) {
+      const controls = document.querySelectorAll('#addTask,.manual button,#personal button,#personal input,#personal select,#personal textarea');
+      controls.forEach(el=>el.disabled=value);
+    }
+    disable(true);
+    status.textContent = '保存中…';
     try {
       const reply = await request('savePersonal',{token:session,id:row?.id || '',version:row?.version,title,state,memo});
-      if (!notice.isConnected) return;
-      if (reply?.ok && Array.isArray(reply.personal)) return showPersonal(reply.personal,archive.open);
+      if (current !== generation) return;
+      if (reply?.ok && Array.isArray(reply.personal)) {
+        personal.close();
+        taskStatus.textContent = '';
+        data.personal = reply.personal;
+        redraw();
+        return;
+      }
       if (reply?.code === 'AUTH_REQUIRED') { forgetSession(session); resetView(); return prepare(); }
-      notice.textContent = reply?.code === 'STALE' ? 'ほかで変更されました。更新してから編集してください。' :
+      status.textContent = reply?.code === 'STALE' ? 'ほかで変更されました。更新してから編集してください。' :
         reply?.code === 'LIMIT' ? '登録件数が上限に達しました。' : '保存できませんでした。更新して確認してください。';
     } catch (_) {
-      notice.textContent = '保存結果が不明です。再登録の前に更新してください。';
+      if (current === generation) status.textContent = '保存結果が不明です。再登録の前に更新してください。';
     } finally {
-      controls.forEach(el=>el.disabled=false);
+      busy = false;
+      if (current === generation) disable(false);
     }
   }
   function edit(row) {
@@ -1433,7 +1447,7 @@ function showPersonal(rows, keepOpen=false) {
     const actions = element('div'), submit = element('button','保存');
     submit.className = 'primary';
     actions.className = 'own-actions';
-    actions.append(action('キャンセル',()=>showPersonal(rows,archive.open)),submit);
+    actions.append(action('キャンセル',()=>personal.close()),submit);
     if (row) form.append(element('small','ID '+row.id));
     form.append(actions);
     form.onsubmit = e=>{
@@ -1441,106 +1455,147 @@ function showPersonal(rows, keepOpen=false) {
       if (title.value.trim()) void save(row,title.value,state.value,memo.value);
       else title.focus();
     };
-    personal.replaceChildren(element('h2',row?'タスクを編集':'タスクを追加'),notice,form);
+    const titleLabel = element('h2',row?'タスクを編集':'タスクを追加');
+    titleLabel.id = 'editTitle';
+    notice.textContent = '';
+    personal.replaceChildren(titleLabel,notice,form);
+    personal.showModal();
     title.focus();
   }
-  heading.append(action('＋ 追加',()=>edit(null)));
-  for (const row of rows) {
+  return row=>{
     const finished = row.state === '完了';
-    const item = element('article'), body = element('div'), badge = element('small',row.state);
-    item.className = 'own-row';
-    badge.dataset.active = String(row.state === '要対応');
-    body.append(badge,element('strong',row.title));
-    if (row.memo) body.append(element('p',row.memo));
+    const item = element('li'), details = element('details'), summary = element('summary');
+    const line = element('div'), badge = element('span',row.state);
+    item.className = 'manual';
+    line.className = 'statusline';
+    badge.className = 'state';
+    badge.dataset.tone = finished ? 'done' : row.state === '要対応' ? 'warn' : 'good';
+    line.append(element('h3',row.title),badge,icon('chev'));
+    summary.append(line);
+    const info = element('div'), actions = element('div');
+    info.className = 'info';
+    actions.className = 'own-actions';
     const toggle = action(finished?'戻す':'完了',()=>save(row,row.title,finished?row.previous:'完了',row.memo));
     toggle.className = 'primary';
-    item.append(body,action('編集',()=>edit(row)),toggle);
-    (finished?done:active).append(item);
-  }
-  const summary = element('summary','完了済み '+done.childElementCount);
-  summary.append(icon('chev'));
-  archive.append(summary,done);
-  personal.append(active,archive);
+    const change = action('編集',()=>edit(row));
+    change.disabled = toggle.disabled = busy;
+    actions.append(change,toggle);
+    info.append(element('p',row.memo || 'メモなし'),actions);
+    details.append(summary,info);
+    item.append(details);
+    return item;
+  };
 }
 
 function showDashboard(data) {
   if (!Array.isArray(data?.tasks) || !Number.isFinite(Date.parse(data.fetchedAt)) ||
       !Number.isFinite(Date.parse(data.reflectedAt))) throw new Error('Expected task list');
   initPinView(data);
-  showPersonal(data.personal);
+
   const recent = recentChanges(data);
-  const groups = [
-    ['all', 'すべて', data.tasks],
-    ['review', '要確認', data.tasks.filter(row => row.review)],
-    ['progress', '進捗', data.tasks.filter(row => row.progress?.visible === true)
-      .sort((a,b) => Date.parse(b.progress.at) - Date.parse(a.progress.at))],
-    ['upcoming', '次回予定', data.tasks.filter(row => row.nextAt)
-      .sort((a, b) => Date.parse(a.nextAt) - Date.parse(b.nextAt))],
-    ['waiting', '待機中', data.tasks.filter(row => row.waiting)]
-  ];
-  filters.replaceChildren();
-  function select(key, rows) {
-    filter = key;
-    for (const button of filters.children) button.setAttribute('aria-pressed', String(button.dataset.key === key));
-    const list = element('ul');
-    if (key === 'all' && rows.some(row=>row.recurring)) {
-      const section = element('details'), toggle = element('summary'), grid = element('ul');
-      section.className = 'completed routine';
-      section.append(toggle,grid);
-      list.fold = {section,toggle,grid};
-    }
-    const targets = new Map();
-    for (const row of orderedCards(rows)) {
-      const item = card(row);
-      item.routine = row.recurring && !row.review && row.state !== 'failed' && !row.progress?.visible &&
-        !row.monthly && !row.memos?.length && !Number.isSafeInteger(row.order);
-      targets.set(row,item);
-      addPin(list, item, row);
-      list.append(item);
-    }
-    arrangePins(list);
-    const empty = element('p', key === 'progress' ? '進捗記録に表示できる項目がありません。' : '該当するタスクはありません。');
-    empty.className = 'empty';
-    const container = document.getElementById('tasks');
-    cardSizes?.disconnect();
-    container.replaceChildren(rows.length ? list : empty);
-    if (list.fold) container.append(list.fold.section);
-    if (key === 'all' && data.memos?.length) {
-      const section = element('section');
-      section.id = 'memos';
-      section.append(element('h2', 'メモ'));
-      for (const memo of data.memos) targets.set(memo,appendMemo(section, memo));
-      container.prepend(section);
-    }
-    if (key === 'all') setupHighlights(container, data, targets, recent);
-    if (key === 'all' && data.completed?.length) {
-      const section = element('details');
-      section.className = 'completed';
-      const toggle = element('summary', '完了 ' + data.completed.length);
-      toggle.append(icon('chev'));
-      const archive = element('ul');
-      for (const row of orderedCards(data.completed)) archive.append(card(row));
-      section.append(toggle, archive);
-      container.append(section);
-    }
-    expireBars();
-    if (cardSizes) for (const grid of container.querySelectorAll('ul')) {
-      grid.classList.add('packed');
-      for (const slot of grid.children) {
-        cardSizes.observe(slot);
-        cardSizes.observe(slot.firstElementChild);
+  const isDone = row=>!row.cancelled && row.progress?.visible && Number.isFinite(Date.parse(row.progress.completedAt));
+  const archived = [...new Set([...data.tasks.filter(isDone),...(data.completed || []).filter(isDone)])];
+  const active = data.tasks.filter(row=>!isDone(row));
+  const manualCard = personalView(data,renderGroups);
+  function renderGroups() {
+    const manual = (data.personal || []).filter(row=>row.state !== '完了');
+    const matching = key=>manual.filter(row=>key === 'all' || (key === 'review' && row.state === '要対応') ||
+      (key === 'waiting' && row.state === '返信待ち'));
+    const done = (data.personal || []).filter(row=>row.state === '完了');
+    const groups = [
+      ['all', 'すべて', active],
+      ['review', '要確認', data.tasks.filter(row => row.review)],
+      ['progress', '進捗', data.tasks.filter(row => row.progress?.visible === true)
+        .sort((a,b) => Date.parse(b.progress.at) - Date.parse(a.progress.at))],
+      ['upcoming', '次回予定', data.tasks.filter(row => row.nextAt)
+        .sort((a, b) => Date.parse(a.nextAt) - Date.parse(b.nextAt))],
+      ['waiting', '待機中', data.tasks.filter(row => row.waiting)]
+    ];
+    filters.replaceChildren();
+    function select(key, rows) {
+      filter = key;
+      for (const button of filters.children) button.setAttribute('aria-pressed', String(button.dataset.key === key));
+      const list = element('ul');
+      const own = matching(key);
+      for (const row of own) {
+        const item = manualCard(row);
+        item.baseIndex = list.children.length;
+        list.append(item);
+      }
+      if (key === 'all' && rows.some(row=>row.recurring)) {
+        const section = element('details'), toggle = element('summary'), grid = element('ul');
+        section.className = 'routine';
+        section.append(toggle,grid);
+        list.fold = {section,toggle,grid};
+      }
+      const targets = new Map();
+      for (const row of orderedCards(rows)) {
+        const item = card(row);
+        item.routine = row.recurring && !row.review && row.state !== 'failed' && !row.progress?.visible &&
+          !row.monthly && !row.memos?.length && !Number.isSafeInteger(row.order);
+        targets.set(row,item);
+        addPin(list, item, row);
+        list.append(item);
+      }
+      arrangePins(list);
+      const empty = element('p', key === 'progress' ? '進捗記録に表示できる項目がありません。' : '該当するタスクはありません。');
+      empty.className = 'empty';
+      const container = document.getElementById('tasks');
+      cardSizes?.disconnect();
+      container.replaceChildren(list.children.length || list.fold ? list : empty);
+      if (list.fold) container.append(list.fold.section);
+      if (key === 'all' && data.memos?.length) {
+        const section = element('section');
+        section.id = 'memos';
+        section.append(element('h2', 'メモ'));
+        for (const memo of data.memos) targets.set(memo,appendMemo(section, memo));
+        container.prepend(section);
+      }
+      if (key === 'all') {
+        const section = element('details');
+        section.className = 'completed';
+        const count = done.length + archived.length;
+        const toggle = element('summary', '完了済み（' + count + '）');
+        toggle.append(icon('chev'));
+        const archive = element('ul');
+        for (const row of done) archive.append(manualCard(row));
+        for (const row of orderedCards(archived)) {
+          const item = card(row);
+          targets.set(row,item);
+          archive.append(item);
+        }
+        section.append(toggle);
+        if (count) section.append(archive);
+        else {
+          const hint = element('p',data.personal === null || data.progressComplete === false ?
+            '完了済みの情報を一部取得できません。' : '完了済みのタスクはありません。');
+          hint.className = 'empty';
+          section.append(hint);
+        }
+        container.append(section);
+        setupHighlights(container, data, targets, recent);
+      }
+      expireBars();
+      if (cardSizes) for (const grid of container.querySelectorAll('ul')) {
+        grid.classList.add('packed');
+        for (const slot of grid.children) {
+          cardSizes.observe(slot);
+          cardSizes.observe(slot.firstElementChild);
+        }
       }
     }
+    for (const [key, label, rows] of groups) {
+      const button = element('button', label + ' ');
+      const count = rows.length + matching(key).length;
+      button.append(element('b', count));
+      button.setAttribute('aria-label', label + ' ' + count);
+      button.dataset.key = key;
+      button.addEventListener('click', () => select(key, rows));
+      filters.append(button);
+    }
+    select(filter, groups.find(group => group[0] === filter)[2]);
   }
-  for (const [key, label, rows] of groups) {
-    const button = element('button', label + ' ');
-    button.append(element('b', rows.length));
-    button.setAttribute('aria-label', label + ' ' + rows.length);
-    button.dataset.key = key;
-    button.addEventListener('click', () => select(key, rows));
-    filters.append(button);
-  }
-  select(filter, groups.find(group => group[0] === filter)[2]);
+  renderGroups();
   const facts = element('span');
   facts.className = 'facts';
   for (const [name, at] of [['シート最終反映', data.reflectedAt], ['画面取得', data.fetchedAt]]) {

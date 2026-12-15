@@ -34,8 +34,8 @@ h1{font-size:clamp(16px,4.6vw,21px);letter-spacing:-.04em;gap:8px;line-height:1.
 #managePins{display:grid;place-items:center;width:42px;border-radius:12px;color:#9dcbff;border:1px solid #284263}
 #pinMessage{color:#a8d3ff;font-size:13px;margin:10px 0 0}
 #pinMessage:empty{display:none}
-#pinDialog{color:var(--text);background:#101721;border:1px solid #2a4469;border-radius:16px;width:min(420px,calc(100% - 22px));padding:14px;max-height:85dvh}
-#pinDialog::backdrop{background:#01040cca}
+#personal,#pinDialog{color:var(--text);background:#101721;border:1px solid #2a4469;border-radius:16px;width:min(420px,calc(100% - 22px));padding:14px;max-height:85dvh}
+#personal::backdrop,#pinDialog::backdrop{background:#01040cca}
 #pinDialog h2{font-size:17px}
 #pinDialog p{font-size:12px;color:var(--sub);margin-top:5px}
 #pinRows{max-height:50dvh;overflow:auto;overscroll-behavior:contain;margin:10px -6px}
@@ -105,11 +105,11 @@ summary.has-balance{padding-block:9px}
 .balance .verified{flex-basis:100%;font-size:11px;font-variant-numeric:tabular-nums}
 .has-balance .next{margin-top:4px}
 details[open]>summary .chev{transform:rotate(180deg)}
-.completed{margin-top:16px;background:transparent;padding:0 8px}
-.completed>summary{display:flex;align-items:center;justify-content:space-between;color:var(--sub);font-size:13px;font-weight:600;margin:0 -8px}
-.completed>ul{--bottom:8px;padding-bottom:8px}
+:is(.completed,.routine){margin-top:16px;background:transparent;padding:0 8px}
+:is(.completed,.routine)>summary{display:flex;align-items:center;justify-content:space-between;color:var(--sub);font-size:13px;font-weight:600;margin:0 -8px}
+:is(.completed,.routine)>ul{--bottom:8px;padding-bottom:8px}
 /* Two 325px columns and their 10px gutter. Leave single-column cards at natural height. */
-#tasks,.completed{container-type:inline-size}
+#tasks,:is(.completed,.routine){container-type:inline-size}
 @container (min-width:660px){
   #tasks ul{grid-auto-rows:minmax(92px,auto);align-items:stretch}
   #tasks ul>li{display:grid;grid-template-columns:minmax(0,1fr)}
@@ -225,18 +225,16 @@ summary>.memo-line b{flex:1 1 86px;min-width:0;white-space:nowrap;overflow:hidde
 .recent-actions{align-items:center;gap:6px}
 .recent-actions [role=status]{font-size:12px;color:var(--amber);overflow-wrap:anywhere}
 .recent-actions button{flex-shrink:0}
-#personal{margin-top:18px}
-#personal h2,.own-row,.own-actions{display:flex;align-items:center;gap:8px}
-#personal h2{font-size:16px;justify-content:space-between;margin-bottom:8px}
-#personal button{font-size:14px;min-height:44px;padding:0 12px;background:#172943;color:#abd2ff;border-radius:10px;white-space:nowrap}
-#personal button.primary{background:#1756ad;color:white}
-.own-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,345px),1fr));gap:8px}
-.own-row,#personal form{padding:12px;border-radius:14px;border:1px solid var(--line);background:var(--card)}
-.own-row>div{flex:1;min-width:0;overflow-wrap:anywhere}
-.own-row small{color:var(--blue);display:block}
-.own-row small[data-active=true]{color:var(--amber)}
-.own-row p{white-space:pre-wrap;color:var(--sub);font-size:13px;margin-top:4px}
-#personal .completed{margin-top:8px}
+#personal h2{font-size:16px;margin-bottom:8px}
+#personal button,.manual button,#addTask{font-size:14px;min-height:44px;padding:0 12px;background:#172943;color:#abd2ff;border-radius:10px;white-space:nowrap}
+#personal button.primary,.manual button.primary{background:#1756ad;color:white}
+#addTask{display:block;margin:0 0 10px auto}
+.manual .state{margin-left:auto}
+.manual .info p{display:block;white-space:pre-wrap;user-select:text;-webkit-user-select:text;font-size:14px;line-height:1.7;margin-bottom:10px}
+.manual .chev{flex:none}
+.own-actions{display:flex;gap:8px}
+#taskStatus{color:var(--amber);text-align:right}
+#personal small{overflow-wrap:anywhere}
 #personal form{display:grid;gap:10px;margin-bottom:10px}
 #personal :is(input,select,textarea){width:100%;min-width:0;display:block;background:var(--bg);color:inherit;border:1px solid #364456;border-radius:8px;padding:10px;font:inherit;font-size:16px}
 #personal label{font-size:13px;color:var(--sub)}
@@ -272,8 +270,10 @@ summary>.memo-line b{flex:1 1 86px;min-width:0;white-space:nowrap;overflow:hidde
       </div>
     </dialog>
     <p id="notice" role="alert" hidden>一部の進捗を表示できません。進捗記録の入力を確認してください。</p>
-    <section id="personal" aria-label="自分のタスク" hidden></section>
+    <dialog id="personal" aria-labelledby="editTitle"></dialog>
     <nav aria-label="絞り込み" id="filters"></nav>
+    <button id="addTask" hidden>＋ タスクを追加</button>
+    <p id="taskStatus" role="status"></p>
     <div id="tasks"></div>
   </div>
   <noscript>表示には JavaScript が必要です。</noscript>

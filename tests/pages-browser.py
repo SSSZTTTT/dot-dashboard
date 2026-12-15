@@ -490,7 +490,7 @@ def check_card_grid(page):
         done.progress.completedAt = new Date(Date.now() - 71 * 60 * 60 * 1000).toISOString();
         done.progress.stage = '配達完了';
         done.progress.confirmed.push({stage:'配達完了', at:done.progress.completedAt});
-        showDashboard({...data, tasks:[done,normal,normal,normal], completed:[done]});
+        showDashboard({...data, tasks:[normal,normal,normal], completed:[done]});
     }""", fixture)
     page.locator('.completed > summary').click()
     for expired in (False, True):
@@ -499,10 +499,9 @@ def check_card_grid(page):
                 for (const s of document.querySelectorAll('summary[data-until]')) s.dataset.until = Date.now();
                 expireBars();
             }""")
-        for cards in ['#tasks > ul', '.completed > ul']:
-            height = page.locator(cards + ' > li > details').first.bounding_box()['height']
-            assert height == (92 if expired else 194)
-        assert rows.nth(3).bounding_box()['x'] == rows.nth(0 if expired else 1).bounding_box()['x']
+        height = page.locator('.completed > ul > li > details').first.bounding_box()['height']
+        assert height == (92 if expired else 194)
+        assert rows.first.bounding_box()['height'] == 92
     print('PASS Desktop card packing, expansion, expiry, resize and mobile layout')
 
 
@@ -767,29 +766,52 @@ def check_personal(browser,address,source):
         page.locator('.routine>summary').click()
         assert page.locator('.routine > ul > li').is_visible()
         assert page.locator('#tasks > ul .balance').is_visible()
+        page.get_by_text('完了済み（0）',exact=True).click()
+        assert page.locator('.completed .empty').is_visible()
     def btn(page,label):
-        return page.locator('#personal').get_by_role('button',name=label,exact=True)
-    btn(a,'＋ 追加').tap()
+        return page.locator('#personal,.manual').get_by_role('button',name=label,exact=True)
+    a.locator('#addTask').tap()
     a.locator('#personal input').fill('架空の確認')
     a.locator('#personal select').select_option('返信待ち')
-    a.locator('#personal textarea').fill('<img>架空')
+    memo = '<img>架空\n' + 'X'*65
+    a.locator('#personal textarea').fill(memo)
     btn(a,'保存').tap()
-    btn(a,'編集').wait_for()
-    assert a.locator('#personal img').count()==0
+    active = a.locator('#tasks > ul > .manual')
+    active.locator('summary').wait_for()
+    assert not active.locator('.info').is_visible()
+    active.locator('summary').tap()
+    assert active.locator('.info p').inner_text()==memo and active.locator('img').count()==0
+    assert a.evaluate('document.documentElement.scrollWidth <= innerWidth')
     btn(a,'編集').tap()
     a.locator('#personal input').fill('架空の編集')
     btn(a,'保存').tap()
     a.get_by_text('架空の編集',exact=True).wait_for()
     assert a.evaluate('document.documentElement.scrollWidth <= innerWidth')
+    active.locator('summary').tap()
     btn(a,'完了').tap()
-    a.get_by_text('完了済み 1',exact=True).wait_for()
+    a.get_by_text('完了済み（1）',exact=True).wait_for()
     b.reload()
-    b.get_by_text('完了済み 1',exact=True).click()
+    b.get_by_text('完了済み（1）',exact=True).click()
+    b.locator('.completed .manual summary').click()
+    assert b.locator('.completed .manual p').inner_text()==memo
     btn(b,'戻す').click()
-    btn(b,'完了').wait_for()
+    b.locator('#tasks > ul > .manual summary').wait_for()
+    assert b.get_by_text('完了済み（0）',exact=True).is_visible()
     a.reload()
     a.get_by_text('返信待ち',exact=True).wait_for(timeout=5000)
     for page in (a,b):
+        page.evaluate("""data => {
+            const progress = {visible:true,kind:'作業',stage:'完了',at:data.fetchedAt,completedAt:data.fetchedAt,
+              confirmed:[{stage:'完了',at:data.fetchedAt}],history:[]};
+            data.personal = [{state:'完了',title:'架空の手動完了',memo:'架空'}];
+            data.tasks = [{title:'架空の中止',cancelled:true},{title:'架空の失敗',state:'failed'},
+              {title:'架空の停止',state:'paused'},{title:'架空の完了記録',progress}];
+            data.completed = [{title:'架空の終了記録',progress}];
+            showDashboard(data);
+        }""",fixture)
+        page.get_by_text('完了済み（3）',exact=True).click()
+        assert page.locator('.completed h3').all_text_contents()==['架空の手動完了','架空の完了記録','架空の終了記録']
+        assert page.locator('#tasks > ul h3').all_text_contents()==['架空の中止','架空の失敗','架空の停止']
         assert '架空の編集' not in page.evaluate('JSON.stringify(localStorage)')
         page.context.close()
     print('personal tasks passed')
@@ -873,7 +895,7 @@ with sync_playwright() as playwright:
                         assert page.locator('summary .milestones .current').inner_text() == '配達'
                         assert page.locator('.rail .fill').evaluate('el => el.style.width') == '75%'
                         assert page.locator('.stop.recorded').all_text_contents() == ['発送']
-                        unknown = page.locator('summary').last
+                        unknown = page.locator('#tasks > ul summary').last
                         assert unknown.locator('.rail').is_visible()
                         assert unknown.locator('.fill,.current,.recorded').count() == 0
                         assert unknown.locator('.stage strong').inner_text() == '未確認'
@@ -1017,32 +1039,32 @@ with sync_playwright() as playwright:
                             data.completed = [{title:'架空の終了便',progress}];
                             showDashboard(data);
                         }""", fixture)
-                        finished = page.locator('#tasks > ul > li').nth(1)
+                        archive = page.locator('.completed')
+                        assert archive.locator('h3').first.is_hidden()
+                        archive.locator(':scope > summary').tap()
+                        finished = archive.locator('li details').first
                         assert finished.locator('.state').inner_text() == '完了'
                         assert finished.locator('.fill').evaluate('el => el.style.width') == '100%'
                         assert finished.locator('.next').count() == 0
                         assert '次回確認' not in finished.text_content()
-                        archive = page.locator('.completed')
-                        assert archive.locator('h3').is_hidden()
-                        archive.locator(':scope > summary').tap()
-                        assert archive.locator('.meter').is_visible()
-                        archive.locator('li details summary').tap()
-                        assert archive.locator('.log').is_visible()
+                        assert archive.locator('.meter').count()==2
+                        archive.locator('li details summary').last.tap()
+                        assert archive.locator('.log').last.is_visible()
                         assert page.evaluate('document.documentElement.scrollWidth === innerWidth')
                         page.evaluate('window.testNow += 1')
-                        archive.locator('.meter').wait_for(state='detached', timeout=3000)
-                        for row in [finished, archive.locator('li details')]:
+                        archive.locator('.meter').first.wait_for(state='detached', timeout=3000)
+                        for row in [finished, archive.locator('li details').last]:
                             assert row.locator('summary .meter,.stage,.check,.next').count() == 0
                             assert row.locator('.state').inner_text() == '完了'
                             assert row.locator('.log li span').all_text_contents() == ['配達完了']
-                        assert archive.locator('.log').is_visible()
+                        assert archive.locator('.log').last.is_visible()
                         page.evaluate("window.testNow += 1000; document.dispatchEvent(new Event('visibilitychange'))")
                         page.locator('#filters [data-key="progress"]').tap()
                         assert archive.count() == 0
                         page.locator('#filters [data-key="all"]').tap()
-                        assert archive.locator('h3').text_content() == '架空の終了便'
+                        assert archive.locator('h3').last.text_content() == '架空の終了便'
                         assert archive.locator('.meter').count() == 0
-                        assert page.locator('#tasks > ul > li').count() == len(fixture['tasks'])
+                        assert page.locator('#tasks > ul > li').count() == len(fixture['tasks']) - 1
                         assert calls == calls_before
                         page.evaluate('Date.now = window.realNow')
                         page.evaluate("""data => {
