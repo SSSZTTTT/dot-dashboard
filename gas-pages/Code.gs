@@ -61,6 +61,9 @@ function pagesDispatch_(input, config) {
       state: prefix + '.' + signState_(prefix, input.binding, config)};
   }
   const denied = {ok: false, code: 'AUTH_REQUIRED'};
+  if (input.action === 'savePersonal') {
+    return updatePagesSession_(config,'resume',input.token,()=>savePersonal_(config,input)) || denied;
+  }
   if (input.action === 'markRead') {
     return updatePagesSession_(config, 'resume', input.token, () => acknowledgeChanges_(input,config)) || denied;
   }
@@ -175,6 +178,11 @@ function acknowledgeChanges_(input,config) {
 
 function dashboardWithPins_(config) {
   const data = readDashboard_(config.sheet, config.secret);
+  try {
+    data.personal = personalRows_(config);
+  } catch (_) {
+    data.personal = null;
+  }
   try {
     attachReceipts_(data,config);
   } catch (_) {
@@ -300,4 +308,52 @@ function googleIdentity_(code, config) {
     followRedirects: false
   });
   return identity.getResponseCode() === 200 ? JSON.parse(identity.getContentText()) : null;
+}
+
+// Dot supplies baseline rows. Edits from the owner shadow only the same sheet revision.
+// The Sheets service stays read-only. Browser input never selects a property or range.
+const PERSONAL_PREFIX_ = 'DOT_PERSONAL_V1_';
+function personalFields_(title,state,memo,previous) {
+  if (typeof title !== 'string' || !title.trim() || title.length > 100 ||
+      typeof memo !== 'string' || memo.length > 500 ||
+      !['要対応','返信待ち','完了'].includes(state)) throw new Error('Invalid personal task');
+  return {title:title.trim(),state,memo:memo.trim(),
+    previous:state === '完了' && previous === '返信待ち' ? '返信待ち' : '要対応'};
+}
+
+function personalRows_(config) {
+  const [header,...rows] = Sheets.Spreadsheets.Values.get(config.sheet.sheetId,
+    "'自分のタスク'!A1:F",{valueRenderOption:'FORMATTED_VALUE'}).values;
+  if (header.join('|') !== 'タスクID|タイトル|状態|メモ|版|完了前の状態') throw new Error('Header');
+  const entries = new Map();
+  for (const row of rows) {
+    if (!row.some(Boolean)) continue;
+    const [id,title,state,memo='',revision,previous] = row;
+    if (!/^[a-zA-Z0-9_-]{1,64}$/.test(id || '') || entries.has(id) ||
+        !/^[1-9][0-9]{0,8}$/.test(revision)) throw new Error('Invalid row');
+    entries.set(id,{id,revision,...personalFields_(title,state,memo,previous)});
+  }
+  const props = config.props.getProperties();
+  for (const key of Object.keys(props)) {
+    if (!key.startsWith(PERSONAL_PREFIX_)) continue;
+    const task = JSON.parse(props[key]);
+    if ((entries.get(task.id)?.revision ?? '0') === task.revision) entries.set(task.id,task);
+  }
+  return Array.from(entries.values(), task => ({...task,version:signPagesValue_(['personal',task],config)}));
+}
+
+function savePersonal_(config,input) {
+  const rows = personalRows_(config);
+  const prior = rows.find(row=>row.id === input.id);
+  if (input.id !== '' && (!prior || prior.version !== input.version))
+    return {ok:false,code:'STALE'};
+  const id = prior?.id || 'web-' + Utilities.getUuid();
+  const previous = prior?.state === '完了' ? prior.previous : prior?.state;
+  const task = {id,revision:prior?.revision || '0',stamp:Utilities.getUuid(),
+    ...personalFields_(input.title,input.state,input.memo,previous)};
+  if (!prior && rows.length >= 200) return {ok:false,code:'LIMIT'};
+  config.props.setProperty(PERSONAL_PREFIX_ + id, JSON.stringify(task));
+  const personal = personalRows_(config);
+  if (!personal.some(row=>row.stamp === task.stamp)) return {ok:false,code:'STALE'};
+  return {ok:true,personal};
 }

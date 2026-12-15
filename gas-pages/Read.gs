@@ -555,7 +555,8 @@ function readDashboard_({sheetId, ranges, shoppingId}, secret) {
     if (!title || !frequency || !label || !checkedAt || (next && !nextAt && !['不明','未定','—','-'].includes(next)) ||
         (last && !lastRunAt)) throw new Error('Incomplete task');
     const state = taskState_(label);
-    tasks.push({title, frequency, state, label, waiting, nextAt, lastRunAt, checkedAt,
+    const recurring = /毎[日週月年時朝晩夜]|平日|曜日|定期|[0-9]+(?:分|時間|日|週|か月)ごと/.test(frequency);
+    tasks.push({title, frequency, ...(recurring ? {recurring:true} : {}), state, label, waiting, nextAt, lastRunAt, checkedAt,
       review: state === 'failed' || state === 'unverified' ||
         (state === 'not_run' && label !== '未実行（予定前）')});
     const id = String(idRows[i]?.[0] ?? '').trim();

@@ -724,9 +724,80 @@ def check_pin_sync(browser, address, source):
     print('PASS separate clients, local import, drag and buttons, rename, conflict, readback, failure')
 
 
+def check_personal(browser,address,source):
+    rows = []
+    def rpc(route):
+        req = json.loads(parse_qs(route.request.post_data)['payload'][0])
+        assert req.get('token') == test_token
+        if req['action'] == 'resume':
+            data = json.loads(json.dumps(fixture))
+            data['personal'] = rows
+            data['tasks'][2].update(recurring=True,key='4'*64)
+            data['tasks'][3].update(recurring=True,monthly=[])
+            data['pins'] = {'version':0,'keys':[]}
+            result = {'ok':True,'data':data}
+        else:
+            assert req['action'] == 'savePersonal'
+            old = rows[0] if rows else {}
+            rows[:] = [dict(id='sample',version='v',state=req['state'],previous=old.get('state','要対応'),
+                           title=req['title'],memo=req['memo'])]
+            result = {'ok':True,'personal':rows}
+        reply = {'type':'DOT_DASHBOARD_REPLY','nonce':req['nonce'],'result':result}
+        route.fulfill(content_type='text/html',body='<script>top.postMessage('+json.dumps(reply)+
+                      ','+json.dumps(address.split('/',3)[0]+'//'+address.split('/')[2])+');</script>')
+    def device(width,local):
+        ctx = browser.new_context(viewport={'width':width,'height':810},is_mobile=width<500,has_touch=width<500)
+        ctx.route(address,lambda r:r.fulfill(content_type='text/html',body=source))
+        ctx.route(address+'config.js',lambda r:r.fulfill(content_type='application/javascript',
+                  body='window.DOT_PAGES_CONFIG={endpoint:'+json.dumps(endpoint)+'};'))
+        ctx.route(endpoint,rpc)
+        page = ctx.new_page()
+        page.add_init_script("""if (window === top && !sessionStorage.getItem('seeded')) {
+            localStorage.setItem('dot-dashboard.session.v1',JSON.stringify(%s));
+            localStorage.setItem('dot-dashboard.pins.v1',JSON.stringify(%s));
+            sessionStorage.setItem('seeded','1');
+        }""" % (json.dumps(dict(endpoint=endpoint,token=test_token)),json.dumps(local)))
+        page.goto(address)
+        page.locator('#managePins').wait_for(timeout=6000)
+        return page
+    a,b = device(320,[]),device(1280,[])
+    for page in (a,b):
+        assert page.locator('.routine summary').first.inner_text().strip() == '定期実行 1'
+        assert not page.locator('.routine > ul > li').is_visible()
+        page.locator('.routine>summary').click()
+        assert page.locator('.routine > ul > li').is_visible()
+        assert page.locator('#tasks > ul .balance').is_visible()
+    def btn(page,label):
+        return page.locator('#personal').get_by_role('button',name=label,exact=True)
+    btn(a,'＋ 追加').tap()
+    a.locator('#personal input').fill('架空の確認')
+    a.locator('#personal select').select_option('返信待ち')
+    a.locator('#personal textarea').fill('<img>架空')
+    btn(a,'保存').tap()
+    btn(a,'編集').wait_for()
+    assert a.locator('#personal img').count()==0
+    btn(a,'編集').tap()
+    a.locator('#personal input').fill('架空の編集')
+    btn(a,'保存').tap()
+    a.get_by_text('架空の編集',exact=True).wait_for()
+    assert a.evaluate('document.documentElement.scrollWidth <= innerWidth')
+    btn(a,'完了').tap()
+    a.get_by_text('完了済み 1',exact=True).wait_for()
+    b.reload()
+    b.get_by_text('完了済み 1',exact=True).click()
+    btn(b,'戻す').click()
+    btn(b,'完了').wait_for()
+    a.reload()
+    a.get_by_text('返信待ち',exact=True).wait_for(timeout=5000)
+    for page in (a,b):
+        assert '架空の編集' not in page.evaluate('JSON.stringify(localStorage)')
+        page.context.close()
+    print('personal tasks passed')
+
 with sync_playwright() as playwright:
     binary = r'C:\Program Files\Google\Chrome\Application\chrome.exe' if os.name == 'nt' else '/usr/bin/chromium'
     browser = playwright.chromium.launch(executable_path=binary)
+    check_personal(browser,origin+'/',(pages / 'index.html').read_text(encoding='utf8'))
     check_read_sync(browser,origin+'/',(pages / 'index.html').read_text(encoding='utf8'))
     check_pin_sync(browser,origin+'/',(pages / 'index.html').read_text(encoding='utf8'))
     desktop = browser.new_page()

@@ -10,6 +10,7 @@ const memoHeader = ['メモID','紐づけ先タスク名','見出し','本文','
 
 test('Pages GAS authorizes one-time Google codes and expires, renews, and revokes owner sessions', () => {
   let reads = 0;
+  const manual = [['タスクID','タイトル','状態','メモ','版','完了前の状態'],['sample','架空','返信待ち','','1']];
   const shoppingReads = [];
   let exchanges = 0;
   let email = 'owner@example.test';
@@ -31,6 +32,7 @@ test('Pages GAS authorizes one-time Google codes and expires, renews, and revoke
   const context = vm.createContext({
     Date: class extends Date { static now() { return now; } },
     PropertiesService: {getScriptProperties: () => ({
+      getProperties: () => ({...settings}),
       getProperty: key => settings[key],
       setProperty(key, value) {
         assert.ok(locked);
@@ -70,7 +72,10 @@ test('Pages GAS authorizes one-time Google codes and expires, renews, and revoke
       assert.equal(options.headers.Authorization, 'Bearer fictional-token');
       return response(200, {sub: '123', email, email_verified: verified});
     }},
-    Sheets: {Spreadsheets: {Values: {batchGet(id, options) {
+    Sheets: {Spreadsheets: {Values: {get(id,range) {
+      assert.equal(range,"'自分のタスク'!A1:F");
+      return {values:manual};
+    }, batchGet(id, options) {
       if (id !== 'synthetic-id') {
         shoppingReads.push([id,...options.ranges]);
         return {valueRanges:[{values:[totalsHeader,['2025-04',900,30,10,20,840]]},
@@ -192,6 +197,20 @@ test('Pages GAS authorizes one-time Google codes and expires, renews, and revoke
   assert.equal(sessions()[0].expiresAt, now + idleTime);
   assert.ok(!settings.DOT_PAGES_SESSIONS.includes(token));
   const resume = {action: 'resume', token};
+  const add = {action:'savePersonal',id:'',title:'架空の作業',memo:'例',state:'要対応'};
+  assert.equal(result(post(add)).code,'AUTH_REQUIRED');
+  assert.equal(result(post({...add,token:'a'.repeat(64)})).code,'AUTH_REQUIRED');
+  assert.equal(result(post({...add,token,state:'bad'})).ok,false);
+  const created = result(post({...add,token})).personal;
+  assert.equal(created.length,2);
+  const complete = {...created[0],action:'savePersonal',token,state:'完了'};
+  const finished = result(post(complete)).personal[0];
+  assert.equal(finished.previous,'返信待ち');
+  assert.equal(result(post(complete)).code,'STALE');
+  assert.equal(result(post(resume)).data.personal[0].state,'完了');
+  manual[1][4]='2';
+  assert.equal(result(post(resume)).data.personal[0].state,'返信待ち');
+  assert.equal(result(post({...complete,version:finished.version})).code,'STALE');
   now += idleTime - 1;
   const exchangeCount = exchanges;
   assert.equal(result(post(resume)).data.tasks[0].title, '架空 <script>');
@@ -202,8 +221,8 @@ test('Pages GAS authorizes one-time Google codes and expires, renews, and revoke
   assert.equal(sessions()[0].expiresAt, now + idleTime);
   now += idleTime;
   assert.equal(result(post(resume)).code, 'AUTH_REQUIRED');
-  assert.equal(reads, 2);
-  assert.equal(shoppingReads.length,2);
+  assert.equal(reads, 4);
+  assert.equal(shoppingReads.length,4);
 
   const signIn = () => {
     exchanged = false;

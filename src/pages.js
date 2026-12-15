@@ -127,6 +127,7 @@ function loadGoogle() {
   });
 }
 function resetView() {
+  personal.replaceChildren();
   clearPinView();
   cardSizes?.disconnect();
   clearTimeout(expiryTimer);
@@ -802,7 +803,8 @@ async function savePins(keys) {
 function arrangePins(list) {
   const rank = new Map([...pins].map((key,i) => [key,i]));
   const priority = item => syncPins ? rank.get(item.cardKey) ?? Infinity : Number(!pins.has(item.cardKey));
-  const sorted = [...list.children].sort((a,b) =>
+  const fold = list.fold;
+  const sorted = [...list.children,...(fold?.grid.children || [])].sort((a,b) =>
     priority(a) - priority(b) || a.baseIndex - b.baseIndex);
   sorted.forEach((item,i) => {
     const button = item.querySelector('.pin');
@@ -811,8 +813,15 @@ function arrangePins(list) {
       button.setAttribute('aria-pressed', String(pinned));
       button.title = pinned ? 'ピン留めを解除' : 'ピン留め';
     }
-    if (list.children[i] !== item) list.insertBefore(item, list.children[i]);
+    const dest = fold && item.routine && !pins.has(item.cardKey) ? fold.grid : list;
+    dest.append(item);
   });
+  if (fold) {
+    const count = fold.grid.childElementCount;
+    fold.section.hidden = !count;
+    fold.toggle.replaceChildren('定期実行 '+count,icon('chev'));
+    positionCards(fold.grid);
+  }
   positionCards(list);
 }
 function addPin(list, item, row) {
@@ -981,6 +990,8 @@ function setupHighlights(container, data, targets, recent) {
       button.type = 'button';
       button.append(element('span',text), element('b',label), icon('chev'));
       button.addEventListener('click', () => {
+        const fold = target.closest('.routine');
+        if (fold) fold.open = true;
         const details = target.querySelector('details');
         if (details) details.open = true;
         const focus = details?.querySelector('summary') || target;
@@ -1080,10 +1091,101 @@ function setupHighlights(container, data, targets, recent) {
   });
 }
 
+const personal = document.getElementById('personal');
+function showPersonal(rows, keepOpen=false) {
+  personal.replaceChildren();
+  personal.hidden = rows === undefined;
+  if (personal.hidden) return;
+  const heading = element('h2','自分のタスク');
+  const notice = element('p');
+  notice.setAttribute('role','status');
+  personal.append(heading,notice);
+  if (!Array.isArray(rows)) {
+    notice.textContent = '自分のタスクを取得できません。更新して再確認してください。';
+    return;
+  }
+  const active = element('div'), done = element('div'), archive = element('details');
+  active.className = done.className = 'own-grid';
+  archive.className = 'completed';
+  archive.open = keepOpen;
+  function action(label,click) {
+    const button = element('button',label);
+    button.type = 'button';
+    button.onclick = click;
+    return button;
+  }
+  async function save(row,title,state,memo) {
+    const controls = personal.querySelectorAll('button,input,select,textarea');
+    controls.forEach(el=>el.disabled=true);
+    notice.textContent = '保存中…';
+    try {
+      const reply = await request('savePersonal',{token:session,id:row?.id || '',version:row?.version,title,state,memo});
+      if (!notice.isConnected) return;
+      if (reply?.ok && Array.isArray(reply.personal)) return showPersonal(reply.personal,archive.open);
+      if (reply?.code === 'AUTH_REQUIRED') { forgetSession(session); resetView(); return prepare(); }
+      notice.textContent = reply?.code === 'STALE' ? 'ほかで変更されました。更新してから編集してください。' :
+        reply?.code === 'LIMIT' ? '登録件数が上限に達しました。' : '保存できませんでした。更新して確認してください。';
+    } catch (_) {
+      notice.textContent = '保存結果が不明です。再登録の前に更新してください。';
+    } finally {
+      controls.forEach(el=>el.disabled=false);
+    }
+  }
+  function edit(row) {
+    const form = element('form');
+    function field(label,tag,max) {
+      const wrap = element('label',label), control = element(tag);
+      if (max) control.maxLength = max;
+      wrap.append(control);
+      form.append(wrap);
+      return control;
+    }
+    const title = field('タイトル','input',100);
+    title.required = true;
+    title.value = row?.title || '';
+    const state = field('状態','select');
+    for (const value of ['要対応','返信待ち','完了']) state.add(new Option(value,value));
+    state.value = row?.state || '要対応';
+    const memo = field('メモ（任意）','textarea',500);
+    memo.value = row?.memo || '';
+    const actions = element('div'), submit = element('button','保存');
+    submit.className = 'primary';
+    actions.className = 'own-actions';
+    actions.append(action('キャンセル',()=>showPersonal(rows,archive.open)),submit);
+    if (row) form.append(element('small','ID '+row.id));
+    form.append(actions);
+    form.onsubmit = e=>{
+      e.preventDefault();
+      if (title.value.trim()) void save(row,title.value,state.value,memo.value);
+      else title.focus();
+    };
+    personal.replaceChildren(element('h2',row?'タスクを編集':'タスクを追加'),notice,form);
+    title.focus();
+  }
+  heading.append(action('＋ 追加',()=>edit(null)));
+  for (const row of rows) {
+    const finished = row.state === '完了';
+    const item = element('article'), body = element('div'), badge = element('small',row.state);
+    item.className = 'own-row';
+    badge.dataset.active = String(row.state === '要対応');
+    body.append(badge,element('strong',row.title));
+    if (row.memo) body.append(element('p',row.memo));
+    const toggle = action(finished?'戻す':'完了',()=>save(row,row.title,finished?row.previous:'完了',row.memo));
+    toggle.className = 'primary';
+    item.append(body,action('編集',()=>edit(row)),toggle);
+    (finished?done:active).append(item);
+  }
+  const summary = element('summary','完了済み '+done.childElementCount);
+  summary.append(icon('chev'));
+  archive.append(summary,done);
+  personal.append(active,archive);
+}
+
 function showDashboard(data) {
   if (!Array.isArray(data?.tasks) || !Number.isFinite(Date.parse(data.fetchedAt)) ||
       !Number.isFinite(Date.parse(data.reflectedAt))) throw new Error('Expected task list');
   initPinView(data);
+  showPersonal(data.personal);
   const recent = recentChanges(data);
   const groups = [
     ['all', 'すべて', data.tasks],
@@ -1099,9 +1201,17 @@ function showDashboard(data) {
     filter = key;
     for (const button of filters.children) button.setAttribute('aria-pressed', String(button.dataset.key === key));
     const list = element('ul');
+    if (key === 'all' && rows.some(row=>row.recurring)) {
+      const section = element('details'), toggle = element('summary'), grid = element('ul');
+      section.className = 'completed routine';
+      section.append(toggle,grid);
+      list.fold = {section,toggle,grid};
+    }
     const targets = new Map();
     for (const row of orderedCards(rows)) {
       const item = card(row);
+      item.routine = row.recurring && !row.review && row.state !== 'failed' && !row.progress?.visible &&
+        !row.monthly && !row.memos?.length && !Number.isSafeInteger(row.order);
       targets.set(row,item);
       addPin(list, item, row);
       list.append(item);
@@ -1112,6 +1222,7 @@ function showDashboard(data) {
     const container = document.getElementById('tasks');
     cardSizes?.disconnect();
     container.replaceChildren(rows.length ? list : empty);
+    if (list.fold) container.append(list.fold.section);
     if (key === 'all' && data.memos?.length) {
       const section = element('section');
       section.id = 'memos';

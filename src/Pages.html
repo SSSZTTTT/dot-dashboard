@@ -225,6 +225,23 @@ summary>.memo-line b{flex:1 1 86px;min-width:0;white-space:nowrap;overflow:hidde
 .recent-actions{align-items:center;gap:6px}
 .recent-actions [role=status]{font-size:12px;color:var(--amber);overflow-wrap:anywhere}
 .recent-actions button{flex-shrink:0}
+#personal{margin-top:18px}
+#personal h2,.own-row,.own-actions{display:flex;align-items:center;gap:8px}
+#personal h2{font-size:16px;justify-content:space-between;margin-bottom:8px}
+#personal button{font-size:14px;min-height:44px;padding:0 12px;background:#172943;color:#abd2ff;border-radius:10px;white-space:nowrap}
+#personal button.primary{background:#1756ad;color:white}
+.own-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,345px),1fr));gap:8px}
+.own-row,#personal form{padding:12px;border-radius:14px;border:1px solid var(--line);background:var(--card)}
+.own-row>div{flex:1;min-width:0;overflow-wrap:anywhere}
+.own-row small{color:var(--blue);display:block}
+.own-row small[data-active=true]{color:var(--amber)}
+.own-row p{white-space:pre-wrap;color:var(--sub);font-size:13px;margin-top:4px}
+#personal .completed{margin-top:8px}
+#personal form{display:grid;gap:10px;margin-bottom:10px}
+#personal :is(input,select,textarea){width:100%;min-width:0;display:block;background:var(--bg);color:inherit;border:1px solid #364456;border-radius:8px;padding:10px;font:inherit;font-size:16px}
+#personal label{font-size:13px;color:var(--sub)}
+.own-actions{justify-content:flex-end}
+#personal [role=status]{color:var(--amber)}
 </style>
 </head>
 <body>
@@ -255,6 +272,7 @@ summary>.memo-line b{flex:1 1 86px;min-width:0;white-space:nowrap;overflow:hidde
       </div>
     </dialog>
     <p id="notice" role="alert" hidden>一部の進捗を表示できません。進捗記録の入力を確認してください。</p>
+    <section id="personal" aria-label="自分のタスク" hidden></section>
     <nav aria-label="絞り込み" id="filters"></nav>
     <div id="tasks"></div>
   </div>
