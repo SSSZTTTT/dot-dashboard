@@ -725,6 +725,8 @@ def check_pin_sync(browser, address, source):
 
 def check_personal(browser,address,source):
     rows = []
+    key,first,second = 'a'*64,'b'*64,'c'*64
+    pins = {'version':1,'keys':[first,second]}
     def rpc(route):
         req = json.loads(parse_qs(route.request.post_data)['payload'][0])
         assert req.get('token') == test_token
@@ -733,12 +735,20 @@ def check_personal(browser,address,source):
             data['personal'] = rows
             data['tasks'][2].update(recurring=True,key='4'*64)
             data['tasks'][3].update(recurring=True,monthly=[])
-            data['pins'] = {'version':0,'keys':[]}
+            data['tasks'][0]['key'] = first
+            data['tasks'][1]['key'] = second
+            data['pins'] = pins
             result = {'ok':True,'data':data}
+        elif req['action'] == 'savePins':
+            assert req['personal'] and req['version']==pins['version']
+            pins.update(version=req['version']+1,keys=req['keys'])
+            result = {'ok':True,'version':pins['version']}
+        elif req['action'] == 'readPins':
+            result = {'ok':True,'pins':pins}
         else:
             assert req['action'] == 'savePersonal'
             old = rows[0] if rows else {}
-            rows[:] = [dict(id='sample',version='v',state=req['state'],previous=old.get('state','要対応'),
+            rows[:] = [dict(id='sample',key=key,version='v',state=req['state'],previous=old.get('state','要対応'),
                            title=req['title'],memo=req['memo'])]
             result = {'ok':True,'personal':rows}
         reply = {'type':'DOT_DASHBOARD_REPLY','nonce':req['nonce'],'result':result}
@@ -778,7 +788,18 @@ def check_personal(browser,address,source):
     btn(a,'保存').tap()
     active = a.locator('#tasks > ul > .manual')
     active.locator('summary').wait_for()
+    def synced(page):
+        page.locator('#managePins:enabled').wait_for(timeout=6000)
+    active.locator('.pin').tap()
+    synced(a)
+    assert pins['keys']==[first,second,key]
     assert not active.locator('.info').is_visible()
+    a.locator('#managePins').tap()
+    a.locator('.pin-row').last.get_by_role('button',name='上へ').tap()
+    a.locator('#saveOrder').tap()
+    synced(a)
+    assert pins['keys']==[first,key,second]
+    assert a.locator('#tasks > ul h3').nth(1).inner_text()=='架空の確認'
     active.locator('summary').tap()
     assert active.locator('.info p').inner_text()==memo and active.locator('img').count()==0
     assert a.evaluate('document.documentElement.scrollWidth <= innerWidth')
@@ -788,10 +809,19 @@ def check_personal(browser,address,source):
     a.get_by_text('架空の編集',exact=True).wait_for()
     assert a.evaluate('document.documentElement.scrollWidth <= innerWidth')
     active.locator('summary').tap()
+    assert active.locator('.pin').get_attribute('aria-pressed')=='true'
     btn(a,'完了').tap()
     a.get_by_text('完了済み（1）',exact=True).wait_for()
     b.reload()
+    b.locator('#managePins').click()
+    assert b.locator('.pin-row').count()==2
+    b.locator('.pin-row').last.get_by_role('button',name='上へ').click()
+    b.locator('#saveOrder').click()
+    synced(b)
+    assert pins['keys']==[second,key,first]
+    assert not b.locator('#tasks > ul .manual').count()
     b.get_by_text('完了済み（1）',exact=True).click()
+    assert not b.locator('.completed .manual .pin').count()
     b.locator('.completed .manual summary').click()
     assert b.locator('.completed .manual p').inner_text()==memo
     btn(b,'戻す').click()
@@ -799,6 +829,14 @@ def check_personal(browser,address,source):
     assert b.get_by_text('完了済み（0）',exact=True).is_visible()
     a.reload()
     a.get_by_text('返信待ち',exact=True).wait_for(timeout=5000)
+    for page in (a,b):
+        assert page.locator('#tasks > ul h3').nth(1).inner_text()=='架空の編集'
+        assert page.locator('.manual .pin').get_attribute('aria-pressed')=='true'
+    a.locator('.manual .pin').tap()
+    synced(a)
+    assert pins['keys']==[second,first]
+    b.reload()
+    b.locator('.manual .pin[aria-pressed=false]').wait_for()
     for page in (a,b):
         page.evaluate("""data => {
             const progress = {visible:true,kind:'作業',stage:'完了',at:data.fetchedAt,completedAt:data.fetchedAt,

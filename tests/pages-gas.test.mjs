@@ -322,10 +322,11 @@ test('Read receipts union only authenticated, signed snapshots and expire withou
 
 test('Only valid owner sessions can read and save an ordered set under the generation lock', () => {
   const properties = {};
+  const manual = ['a','架空のタスク','返信待ち','','1'];
   let locked = false, reads = 0;
   const config = {secret:'test-secret',owner:'owner@example.test',origin:'https://sample.example.test',
     sheet:{sheetId:'fake-sheet',ranges:[]},
-    props:{getProperty:k=>properties[k], setProperty(k,v) {
+    props:{getProperties:()=>({...properties}),getProperty:k=>properties[k], setProperty(k,v) {
       assert.ok(locked);
       assert.ok(['DOT_PAGES_SESSIONS','DOT_DASHBOARD_PINS_V1'].includes(k));
       properties[k]=v;
@@ -337,7 +338,10 @@ test('Only valid owner sessions can read and save an ordered set under the gener
     LockService:{getScriptLock:()=>({
       waitLock(){assert.ok(!locked);locked=true;},releaseLock(){locked=false;}
     })},
-    Sheets:{Spreadsheets:{Values:{batchGet(id,opts) {
+    Sheets:{Spreadsheets:{Values:{get(id,range) {
+      assert.equal(range,"'自分のタスク'!A1:F");
+      return {values:[['タスクID','タイトル','状態','メモ','版','完了前の状態'],manual]};
+    },batchGet(id,opts) {
       reads++;
       assert.ok(locked);
       assert.equal(id,'fake-sheet');
@@ -378,6 +382,20 @@ test('Only valid owner sessions can read and save an ordered set under the gener
   assert.equal(invoke({...write,token:two,keys:[],version:2}).code,'AUTH_REQUIRED');
   assert.equal(invoke({...write,keys:[],version:2}).version,3);
   assert.deepEqual(invoke({...read,token:one}).pins,{version:3,keys:[]});
+  const key = ctx.personalRows_(config)[0].key;
+  assert.notEqual(key,a);
+  assert.equal(invoke({...write,version:3,keys:[a,key,b],personal:true}).version,4);
+  manual[1] = '架空の改名';
+  assert.equal(ctx.personalRows_(config)[0].key,key);
+  assert.equal(invoke({...write,version:4,keys:[b,a]}).code,'PIN_CONFLICT');
+  manual[2] = '完了';
+  assert.equal(invoke({...write,version:4,keys:[b,a],personal:true}).code,'PIN_CONFLICT');
+  assert.equal(invoke({...write,version:4,keys:[b,key,a],personal:true}).version,5);
+  manual[2] = '要対応';
+  assert.deepEqual(invoke({...read,token:one}).pins.keys,[b,key,a]);
+  assert.equal(invoke({...write,version:5,keys:[a],personal:true}).version,6);
+  manual[2] = '完了';
+  assert.equal(invoke({...write,version:6,keys:[a,key],personal:true}).code,'PIN_INVALID');
   assert.equal(locked,false);
 });
 

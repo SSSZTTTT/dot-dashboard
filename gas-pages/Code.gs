@@ -203,7 +203,7 @@ function pinRequest_(input, config) {
   const invalid = {ok:false,code:'PIN_INVALID'};
   if (input.action !== 'savePins' || !Number.isSafeInteger(input.version) || input.version < 0 ||
       !validPinList_(input.keys) || pins.version === Number.MAX_SAFE_INTEGER ||
-      Object.keys(input).some(k => !['action','origin','nonce','token','keys','version'].includes(k))) return invalid;
+      Object.keys(input).some(k => !['action','origin','nonce','token','keys','version','personal'].includes(k))) return invalid;
   if (input.version !== pins.version) return {ok:false,code:'PIN_CONFLICT'};
   const [status, ids, meta] = Sheets.Spreadsheets.Values.batchGet(config.sheet.sheetId, {
     ranges:["'タスク一覧'!A6:A","'タスク一覧'!J6:J","'タスク一覧'!A3"],
@@ -222,7 +222,17 @@ function pinRequest_(input, config) {
       allowed.set(key,!allowed.has(key));
     }
   }
-  if (active !== Number(count[1]) || !input.keys.every(key => allowed.get(key))) return invalid;
+  if (active !== Number(count[1])) return invalid;
+  if ([...pins.keys,...input.keys].some(key=>!allowed.has(key))) {
+    for (const row of personalRows_(config)) {
+      const retained = pins.keys.includes(row.key);
+      // An older client or a stale view must not silently drop a hidden pin.
+      if (retained && !input.keys.includes(row.key) && (row.state === '完了' || input.personal !== true))
+        return {ok:false,code:'PIN_CONFLICT'};
+      allowed.set(row.key,!allowed.has(row.key) && (retained || row.state !== '完了'));
+    }
+  }
+  if (!input.keys.every(key => allowed.get(key))) return invalid;
   const version = pins.version + 1;
   config.props.setProperty(PIN_PROPERTY_, JSON.stringify({version,keys:input.keys}));
   return {ok:true,version};
@@ -339,7 +349,10 @@ function personalRows_(config) {
     const task = JSON.parse(props[key]);
     if ((entries.get(task.id)?.revision ?? '0') === task.revision) entries.set(task.id,task);
   }
-  return Array.from(entries.values(), task => ({...task,version:signPagesValue_(['personal',task],config)}));
+  return Array.from(entries.values(), task => ({...task,
+    key:hexBytes_(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,
+      'dot-personal-pin-v1:' + task.id, Utilities.Charset.UTF_8)),
+    version:signPagesValue_(['personal',task],config)}));
 }
 
 function savePersonal_(config,input) {

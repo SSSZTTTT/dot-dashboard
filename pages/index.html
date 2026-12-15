@@ -226,7 +226,7 @@ summary>.memo-line b{flex:1 1 86px;min-width:0;white-space:nowrap;overflow:hidde
 .recent-actions [role=status]{font-size:12px;color:var(--amber);overflow-wrap:anywhere}
 .recent-actions button{flex-shrink:0}
 #personal h2{font-size:16px;margin-bottom:8px}
-#personal button,.manual button,#addTask{font-size:14px;min-height:44px;padding:0 12px;background:#172943;color:#abd2ff;border-radius:10px;white-space:nowrap}
+#personal button,.manual .own-actions button,#addTask{font-size:14px;min-height:44px;padding:0 12px;background:#172943;color:#abd2ff;border-radius:10px;white-space:nowrap}
 #personal button.primary,.manual button.primary{background:#1756ad;color:white}
 #addTask{display:block;margin:0 0 10px auto}
 .manual .state{margin-left:auto}
@@ -947,7 +947,7 @@ function initPinView(data) {
   clearPinView();
   pins = new Set();
   if (data.pins === undefined) { pins = readPins(); return; }
-  const names = new Map(data.tasks.filter(t => validSession(t.key)).map(t => [t.key,t.title]));
+  const names = new Map([...data.tasks,...(data.personal || [])].filter(t => validSession(t.key)).map(t => [t.key,t.title]));
   const state = data.pins;
   if (!state || !Number.isSafeInteger(state.version) || !Array.isArray(state.keys)) {
     syncPins = {blocked:true};
@@ -956,7 +956,7 @@ function initPinView(data) {
   }
   const previous = readPins();
   const local = orderedCards(data.tasks).map(t=>t.key).filter(key=>previous.has(key));
-  syncPins = {names,version:state.version,local:state.version === 0 ? local : []};
+  syncPins = {names,personal:Array.isArray(data.personal),hidden:new Set(),version:state.version,local:state.version === 0 ? local : []};
   pins = new Set(state.keys.filter(key=>names.has(key)));
   managePins.hidden = false;
   managePins.disabled = false;
@@ -965,6 +965,17 @@ function initPinView(data) {
 function pinBusy(busy) {
   managePins.disabled = busy;
   for (const button of document.querySelectorAll('#tasks .pin,#pinDialog button')) button.disabled = busy;
+}
+function visiblePins() {
+  return [...pins].filter(key=>!syncPins.hidden.has(key));
+}
+// Keep completed cards in their previous slots while editing the visible order.
+function includeHiddenPins(keys) {
+  const order = [...keys];
+  [...pins].forEach((key,index)=>{
+    if (syncPins.hidden.has(key)) order.splice(index,0,key);
+  });
+  return order;
 }
 function showPinOrder(focusIndex) {
   pinRows.replaceChildren();
@@ -1015,10 +1026,10 @@ function showPinOrder(focusIndex) {
     pinRows.append(row);
   });
   if (focusIndex >= 0) pinRows.children[focusIndex]?.focus();
-  saveOrder.disabled = JSON.stringify(draft) === JSON.stringify([...pins]);
+  saveOrder.disabled = JSON.stringify(draft) === JSON.stringify(visiblePins());
 }
 function openPinDialog(addKey) {
-  draft = [...pins];
+  draft = visiblePins();
   if (typeof addKey === 'string' && syncPins.names.has(addKey)) draft.push(addKey);
   showPinOrder();
   pinDialog.showModal();
@@ -1032,7 +1043,7 @@ importPins.addEventListener('click', () => {
 });
 document.getElementById('cancelPins').addEventListener('click',()=>pinDialog.close());
 pinDialog.addEventListener('cancel', event => { if (syncPins?.busy) event.preventDefault(); });
-saveOrder.addEventListener('click',()=>savePins(draft));
+saveOrder.addEventListener('click',()=>savePins(includeHiddenPins(draft)));
 
 async function savePins(keys) {
   const state = syncPins;
@@ -1048,7 +1059,7 @@ async function savePins(keys) {
   const notice = document.getElementById('pinProgress');
   notice.textContent = '保存中…';
   try {
-    const result = await request('savePins',{token:session,version:state.version,keys});
+    const result = await request('savePins',{token:session,version:state.version,keys,personal:state.personal});
     if (syncPins !== state) return;
     if (result?.code === 'AUTH_REQUIRED') {resetView(); void restoreSession(); return;}
     if (!result?.ok && result?.code !== 'PIN_CONFLICT') throw Error();
@@ -1402,7 +1413,7 @@ function personalView(data, redraw) {
     busy = true;
     const status = personal.open ? notice : taskStatus;
     function disable(value) {
-      const controls = document.querySelectorAll('#addTask,.manual button,#personal button,#personal input,#personal select,#personal textarea');
+      const controls = document.querySelectorAll('#addTask,.manual .own-actions button,#personal button,#personal input,#personal select,#personal textarea');
       controls.forEach(el=>el.disabled=value);
     }
     disable(true);
@@ -1502,6 +1513,12 @@ function showDashboard(data) {
     const matching = key=>manual.filter(row=>key === 'all' || (key === 'review' && row.state === '要対応') ||
       (key === 'waiting' && row.state === '返信待ち'));
     const done = (data.personal || []).filter(row=>row.state === '完了');
+    if (syncPins?.names) {
+      for (const row of data.personal || []) {
+        if (validSession(row.key)) syncPins.names.set(row.key,row.title);
+      }
+      syncPins.hidden = new Set(done.map(row=>row.key));
+    }
     const groups = [
       ['all', 'すべて', active],
       ['review', '要確認', data.tasks.filter(row => row.review)],
@@ -1519,7 +1536,7 @@ function showDashboard(data) {
       const own = matching(key);
       for (const row of own) {
         const item = manualCard(row);
-        item.baseIndex = list.children.length;
+        addPin(list,item,row);
         list.append(item);
       }
       if (key === 'all' && rows.some(row=>row.recurring)) {
