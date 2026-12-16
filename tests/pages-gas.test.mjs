@@ -10,7 +10,8 @@ const memoHeader = ['メモID','紐づけ先タスク名','見出し','本文','
 
 test('Pages GAS authorizes one-time Google codes and expires, renews, and revokes owner sessions', () => {
   let reads = 0;
-  const manual = [['タスクID','タイトル','状態','メモ','版','完了前の状態'],['sample','架空','返信待ち','','1']];
+  const manual = [['タスクID','タイトル','状態','メモ','版','完了前の状態','期限','最終進捗'],['sample','架空','返信待ち','','1']];
+  let writes = 0, conflict = false, afterWrite = false;
   const shoppingReads = [];
   let exchanges = 0;
   let email = 'owner@example.test';
@@ -33,6 +34,10 @@ test('Pages GAS authorizes one-time Google codes and expires, renews, and revoke
     Date: class extends Date { static now() { return now; } },
     PropertiesService: {getScriptProperties: () => ({
       getProperties: () => ({...settings}),
+      deleteProperty(key) {
+        assert.ok(locked && key.startsWith('DOT_PERSONAL_V1_'));
+        delete settings[key];
+      },
       getProperty: key => settings[key],
       setProperty(key, value) {
         assert.ok(locked);
@@ -73,8 +78,23 @@ test('Pages GAS authorizes one-time Google codes and expires, renews, and revoke
       return response(200, {sub: '123', email, email_verified: verified});
     }},
     Sheets: {Spreadsheets: {Values: {get(id,range) {
-      assert.equal(range,"'自分のタスク'!A1:F");
-      return {values:manual};
+      assert.equal(id,'synthetic-id');
+      if (range==="'自分のタスク'!A2:H2") {
+        assert.ok(locked);
+        if (conflict) manual[1][3] = '競合';
+        return {values:[manual[1].slice()]};
+      }
+      assert.equal(range,"'自分のタスク'!A1:H");
+      return {values:manual.map(row=>row.slice())};
+    }, update(body,id,range,options) {
+      assert.ok(locked);
+      assert.equal(id,'synthetic-id');
+      assert.equal(range,"'自分のタスク'!C2:H2");
+      assert.equal(options.valueInputOption,'RAW');
+      assert.equal(body.values[0].length,6);
+      writes++;
+      body.values[0].forEach((v,i)=>{if (v!==null) manual[1][i+2]=v;});
+      if (afterWrite) manual[1][3] = '競合後';
     }, batchGet(id, options) {
       if (id !== 'synthetic-id') {
         shoppingReads.push([id,...options.ranges]);
@@ -126,7 +146,9 @@ test('Pages GAS authorizes one-time Google codes and expires, renews, and revoke
   };
   const bindingSecret = 'b'.repeat(64);
   const binding = createHash('sha256').update(bindingSecret).digest('hex');
-  const state = result(post({action: 'prepare', binding})).state;
+  const prepared = result(post({action: 'prepare', binding}));
+  assert.equal(prepared.personalSync,true);
+  const state = prepared.state;
   const read = {action: 'read', bindingSecret, state, code: 'fictional-code'};
   assert.equal(context.doGet(), 'Dot dashboard read endpoint');
   assert.equal(context.doPost({parameter: {}}), 'Unavailable');
@@ -197,20 +219,58 @@ test('Pages GAS authorizes one-time Google codes and expires, renews, and revoke
   assert.equal(sessions()[0].expiresAt, now + idleTime);
   assert.ok(!settings.DOT_PAGES_SESSIONS.includes(token));
   const resume = {action: 'resume', token};
-  const add = {action:'savePersonal',id:'',title:'架空の作業',memo:'例',state:'要対応'};
+  const add = {action:'savePersonal',id:'',title:'架空の作業',memo:'例',state:'要対応',due:''};
   assert.equal(result(post(add)).code,'AUTH_REQUIRED');
   assert.equal(result(post({...add,token:'a'.repeat(64)})).code,'AUTH_REQUIRED');
   assert.equal(result(post({...add,token,state:'bad'})).ok,false);
+  settings.DOT_PERSONAL_V1_sample = JSON.stringify({id:'sample',revision:'1',title:'架空',
+    state:'返信待ち',memo:'以前の編集',previous:'要対応',stamp:'legacy'});
   const created = result(post({...add,token})).personal;
   assert.equal(created.length,2);
-  const complete = {...created[0],action:'savePersonal',token,state:'完了'};
-  const finished = result(post(complete)).personal[0];
+  const edit = (row,patch={})=>result(post({...add,token,id:row.id,version:row.version,
+    title:row.title,state:row.state,memo:row.memo,due:row.due,...patch}));
+  assert.equal(created[0].memo,'以前の編集');
+  assert.equal(created[0].pending,true);
+  assert.equal(edit(created[0],{due:'2031-02-29'}).ok,false);
+  assert.equal(edit(created[0],{range:'A1'}).ok,false);
+  assert.equal(writes,0);
+  const dated = edit(created[0],{due:'2032-02-29'}).personal[0];
+  assert.equal(dated.progressAt,'');
+  assert.equal(settings.DOT_PERSONAL_V1_sample,undefined);
+  assert.equal(manual[1][3],'以前の編集');
+  assert.equal(manual[1][6],'2032-02-29');
+  assert.equal(edit(created[0]).code,'STALE');
+  const finished = edit(dated,{state:'完了'}).personal[0];
   assert.equal(finished.previous,'返信待ち');
-  assert.equal(result(post(complete)).code,'STALE');
+  assert.equal(finished.progressAt,new Date(now+32400000).toISOString().slice(0,16).replace('T',' '));
   assert.equal(result(post(resume)).data.personal[0].state,'完了');
-  manual[1][4]='2';
-  assert.equal(result(post(resume)).data.personal[0].state,'返信待ち');
-  assert.equal(result(post({...complete,version:finished.version})).code,'STALE');
+  now += 60000;
+  const restored = edit(finished,{state:finished.previous}).personal[0];
+  assert.notEqual(restored.progressAt,finished.progressAt);
+  now += 60000;
+  assert.equal(edit(restored,{title:'タイトル変更'}).ok,false);
+  const cleared = edit(restored,{due:''}).personal[0];
+  assert.equal(cleared.progressAt,restored.progressAt);
+  assert.equal(cleared.due,'');
+  const changed = edit(cleared,{memo:'=1+1'}).personal[0];
+  assert.notEqual(changed.progressAt,cleared.progressAt);
+  assert.equal(manual[1][3],'=1+1');
+  assert.equal(manual[1][4],'6');
+  conflict = true;
+  assert.equal(edit(changed,{state:'完了'}).code,'STALE');
+  assert.equal(manual[1][3],'競合');
+  assert.equal(writes,5);
+  conflict = false;
+  afterWrite = true;
+  const fresh = result(post(resume)).data.personal[0];
+  assert.equal(fresh.state,'返信待ち');
+  assert.equal(edit(fresh,{due:'2032-03-03'}).code,'STALE');
+  assert.equal(manual[1][3],'競合後');
+  assert.equal(writes,6);
+  manual.push(manual[1].slice());
+  assert.equal(edit(fresh).ok,false);
+  manual.pop();
+  assert.equal(writes,6);
   now += idleTime - 1;
   const exchangeCount = exchanges;
   assert.equal(result(post(resume)).data.tasks[0].title, '架空 <script>');
@@ -339,8 +399,8 @@ test('Only valid owner sessions can read and save an ordered set under the gener
       waitLock(){assert.ok(!locked);locked=true;},releaseLock(){locked=false;}
     })},
     Sheets:{Spreadsheets:{Values:{get(id,range) {
-      assert.equal(range,"'自分のタスク'!A1:F");
-      return {values:[['タスクID','タイトル','状態','メモ','版','完了前の状態'],manual]};
+      assert.equal(range,"'自分のタスク'!A1:H");
+      return {values:[['タスクID','タイトル','状態','メモ','版','完了前の状態','期限','最終進捗'],manual]};
     },batchGet(id,opts) {
       reads++;
       assert.ok(locked);

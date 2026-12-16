@@ -1110,6 +1110,7 @@ const personal = document.getElementById('personal');
 const addTask = document.getElementById('addTask');
 const taskStatus = document.getElementById('taskStatus');
 function personalView(data, redraw) {
+  const sheetSync = data.personalSync === true;
   const notice = element('p');
   notice.setAttribute('role','status');
   const current = generation;
@@ -1126,7 +1127,7 @@ function personalView(data, redraw) {
     button.onclick = click;
     return button;
   }
-  async function save(row,title,state,memo) {
+  async function save(row,title,state,memo,due=row?.due || '') {
     if (busy) return;
     busy = true;
     const status = personal.open ? notice : taskStatus;
@@ -1137,7 +1138,7 @@ function personalView(data, redraw) {
     disable(true);
     status.textContent = '保存中…';
     try {
-      const reply = await request('savePersonal',{token:session,id:row?.id || '',version:row?.version,title,state,memo});
+      const reply = await request('savePersonal',{token:session,id:row?.id || '',version:row?.version,title,state,memo,...(sheetSync ? {due} : {})});
       if (current !== generation) return;
       if (reply?.ok && Array.isArray(reply.personal)) {
         personal.close();
@@ -1147,7 +1148,8 @@ function personalView(data, redraw) {
         return;
       }
       if (reply?.code === 'AUTH_REQUIRED') { forgetSession(session); resetView(); return prepare(); }
-      status.textContent = reply?.code === 'STALE' ? 'ほかで変更されました。更新してから編集してください。' :
+      status.textContent = reply?.code === 'TITLE_CONFLICT' ? '以前の編集と管理シートのタイトルが異なります。シート側のタイトルを確認してください。' :
+        reply?.code === 'STALE' ? 'ほかで変更されました。更新してから編集してください。' :
         reply?.code === 'LIMIT' ? '登録件数が上限に達しました。' : '保存できませんでした。更新して確認してください。';
     } catch (_) {
       if (current === generation) status.textContent = '保存結果が不明です。再登録の前に更新してください。';
@@ -1167,10 +1169,19 @@ function personalView(data, redraw) {
     }
     const title = field('タイトル','input',100);
     title.required = true;
+    title.readOnly = sheetSync && !!row && !row.localOnly;
     title.value = row?.title || '';
     const state = field('状態','select');
     for (const value of ['要対応','返信待ち','完了']) state.add(new Option(value,value));
     state.value = row?.state || '要対応';
+    const due = field('期限（任意・日本時間）','input');
+    due.type = 'date';
+    due.max = '9999-12-31';
+    due.value = row?.due || '';
+    const clearDue = action('期限をクリア',()=>{ due.value = ''; due.focus(); });
+    clearDue.className = 'clear-due';
+    if (sheetSync) form.append(clearDue);
+    else due.parentElement.remove();
     const memo = field('メモ（任意）','textarea',500);
     memo.value = row?.memo || '';
     const actions = element('div'), submit = element('button','保存');
@@ -1178,10 +1189,12 @@ function personalView(data, redraw) {
     actions.className = 'own-actions';
     actions.append(action('キャンセル',()=>personal.close()),submit);
     if (row) form.append(element('small','ID '+row.id));
+    if (sheetSync && (!row || row.localOnly)) form.append(element('small','管理シートに同じIDの行ができるまで、ダッシュボード内だけで共有します。'));
+    if (row?.pending) form.append(element('small','以前の画面での編集内容です。保存すると管理シートに反映します。'));
     form.append(actions);
     form.onsubmit = e=>{
       e.preventDefault();
-      if (title.value.trim()) void save(row,title.value,state.value,memo.value);
+      if (title.value.trim()) void save(row,title.value,state.value,memo.value,due.value);
       else title.focus();
     };
     const titleLabel = element('h2',row?'タスクを編集':'タスクを追加');
@@ -1201,6 +1214,11 @@ function personalView(data, redraw) {
     badge.dataset.tone = finished ? 'done' : row.state === '要対応' ? 'warn' : 'good';
     line.append(element('h3',row.title),badge,icon('chev'));
     summary.append(line);
+    if (row.due && !finished) {
+      const due = element('div','期限 '+row.due);
+      due.className = 'next';
+      summary.append(due);
+    }
     const info = element('div'), actions = element('div');
     info.className = 'info';
     actions.className = 'own-actions';
@@ -1209,6 +1227,10 @@ function personalView(data, redraw) {
     const change = action('編集',()=>edit(row));
     change.disabled = toggle.disabled = busy;
     actions.append(change,toggle);
+    if (row.localOnly || row.pending) info.append(element('div',row.localOnly ?
+      'ダッシュボード内のみ' : '未同期の編集あり・編集画面で確認して保存'));
+    if (row.due && finished) info.append(element('div','期限 '+row.due));
+    if (row.progressAt) info.append(element('div','最終進捗 '+row.progressAt+' JST'));
     info.append(element('p',row.memo || 'メモなし'),actions);
     details.append(summary,info);
     item.append(details);

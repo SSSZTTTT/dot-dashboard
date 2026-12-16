@@ -733,6 +733,7 @@ def check_personal(browser,address,source):
         if req['action'] == 'resume':
             data = json.loads(json.dumps(fixture))
             data['personal'] = rows
+            data['personalSync'] = True
             data['tasks'][2].update(recurring=True,key='4'*64)
             data['tasks'][3].update(recurring=True,monthly=[])
             data['tasks'][0]['key'] = first
@@ -748,8 +749,8 @@ def check_personal(browser,address,source):
         else:
             assert req['action'] == 'savePersonal'
             old = rows[0] if rows else {}
-            rows[:] = [dict(id='sample',key=key,version='v',state=req['state'],previous=old.get('state','要対応'),
-                           title=req['title'],memo=req['memo'])]
+            rows[:] = [dict(id='sample',key=key,localOnly=True,version='v',state=req['state'],previous=old.get('state','要対応'),
+                           title=req['title'],memo=req['memo'],due=req['due'])]
             result = {'ok':True,'personal':rows}
         reply = {'type':'DOT_DASHBOARD_REPLY','nonce':req['nonce'],'result':result}
         route.fulfill(content_type='text/html',body='<script>top.postMessage('+json.dumps(reply)+
@@ -770,6 +771,16 @@ def check_personal(browser,address,source):
         page.locator('#managePins').wait_for(timeout=6000)
         return page
     a,b = device(320,[]),device(1280,[])
+    b.evaluate('''data => {
+        data.personal=[{id:'old',title:'互換確認',state:'返信待ち',memo:''}];
+        showDashboard(data);
+    }''',fixture)
+    b.locator('.manual summary').click()
+    b.locator('.manual .own-actions button').first.click()
+    assert b.locator('#personal input[type=date]').count()==0
+    assert b.locator('#personal input').is_editable()
+    b.reload()
+    b.locator('#managePins').wait_for()
     for page in (a,b):
         assert page.locator('.routine summary').first.inner_text().strip() == '定期実行 1'
         assert not page.locator('.routine > ul > li').is_visible()
@@ -781,13 +792,16 @@ def check_personal(browser,address,source):
     def btn(page,label):
         return page.locator('#personal,.manual').get_by_role('button',name=label,exact=True)
     a.locator('#addTask').tap()
-    a.locator('#personal input').fill('架空の確認')
+    a.locator('#personal input:not([type=date])').fill('架空の確認')
     a.locator('#personal select').select_option('返信待ち')
+    date = a.locator('#personal input[type=date]')
+    date.fill('2032-02-29')
     memo = '<img>架空\n' + 'X'*65
     a.locator('#personal textarea').fill(memo)
     btn(a,'保存').tap()
     active = a.locator('#tasks > ul > .manual')
     active.locator('summary').wait_for()
+    assert active.locator('.next').inner_text()=='期限 2032-02-29'
     def synced(page):
         page.locator('#managePins:enabled').wait_for(timeout=6000)
     active.locator('.pin').tap()
@@ -804,7 +818,9 @@ def check_personal(browser,address,source):
     assert active.locator('.info p').inner_text()==memo and active.locator('img').count()==0
     assert a.evaluate('document.documentElement.scrollWidth <= innerWidth')
     btn(a,'編集').tap()
-    a.locator('#personal input').fill('架空の編集')
+    assert date.input_value()=='2032-02-29'
+    date.fill('2032-03-01')
+    a.locator('#personal input:not([type=date])').fill('架空の編集')
     btn(a,'保存').tap()
     a.get_by_text('架空の編集',exact=True).wait_for()
     assert a.evaluate('document.documentElement.scrollWidth <= innerWidth')
@@ -824,6 +840,7 @@ def check_personal(browser,address,source):
     assert not b.locator('.completed .manual .pin').count()
     b.locator('.completed .manual summary').click()
     assert b.locator('.completed .manual p').inner_text()==memo
+    assert '期限 2032-03-01' in b.locator('.completed .manual .info').inner_text()
     btn(b,'戻す').click()
     b.locator('#tasks > ul > .manual summary').wait_for()
     assert b.get_by_text('完了済み（0）',exact=True).is_visible()
@@ -832,11 +849,32 @@ def check_personal(browser,address,source):
     for page in (a,b):
         assert page.locator('#tasks > ul h3').nth(1).inner_text()=='架空の編集'
         assert page.locator('.manual .pin').get_attribute('aria-pressed')=='true'
+    active.locator('summary').tap()
+    btn(a,'編集').tap()
+    assert date.input_value()=='2032-03-01'
+    btn(a,'期限をクリア').tap()
+    assert date.input_value()==''
+    btn(a,'保存').tap()
+    a.locator('#personal').wait_for(state='hidden')
+    a.reload()
+    active.locator('summary').wait_for()
+    assert not active.locator('.next').count() and rows[0]['due']==''
     a.locator('.manual .pin').tap()
     synced(a)
     assert pins['keys']==[second,first]
     b.reload()
     b.locator('.manual .pin[aria-pressed=false]').wait_for()
+    rows[0]['localOnly']=False
+    b.reload()
+    b.locator('.manual summary').click()
+    btn(b,'編集').click()
+    assert b.locator('#personal input:not([type=date])').evaluate('el=>el.readOnly')
+    b.locator('#personal input[type=date]').fill('2033-05-06')
+    btn(b,'保存').click()
+    b.locator('#personal').wait_for(state='hidden')
+    a.reload()
+    active.locator('.next').wait_for()
+    assert active.locator('.next').inner_text()=='期限 2033-05-06'
     for page in (a,b):
         page.evaluate("""data => {
             const progress = {visible:true,kind:'作業',stage:'完了',at:data.fetchedAt,completedAt:data.fetchedAt,

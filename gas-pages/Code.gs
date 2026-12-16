@@ -57,7 +57,7 @@ function pagesDispatch_(input, config) {
     const expiry = Date.now() + 5 * 60 * 1000;
     const stamp = Utilities.getUuid().replace(/-/g, '');
     const prefix = expiry + '.' + stamp;
-    return {ok: true, clientId: config.clientId,
+    return {ok: true, personalSync:true, clientId: config.clientId,
       state: prefix + '.' + signState_(prefix, input.binding, config)};
   }
   const denied = {ok: false, code: 'AUTH_REQUIRED'};
@@ -180,6 +180,7 @@ function dashboardWithPins_(config) {
   const data = readDashboard_(config.sheet, config.secret);
   try {
     data.personal = personalRows_(config);
+    data.personalSync = true;
   } catch (_) {
     data.personal = null;
   }
@@ -320,8 +321,8 @@ function googleIdentity_(code, config) {
   return identity.getResponseCode() === 200 ? JSON.parse(identity.getContentText()) : null;
 }
 
-// Dot supplies baseline rows. Edits from the owner shadow only the same sheet revision.
-// The Sheets service stays read-only. Browser input never selects a property or range.
+// Existing IDs share a sheet row. Web-only records stay private until paired.
+// Only the authenticated owner can save, under updatePagesSession_'s lock.
 const PERSONAL_PREFIX_ = 'DOT_PERSONAL_V1_';
 function personalFields_(title,state,memo,previous) {
   if (typeof title !== 'string' || !title.trim() || title.length > 100 ||
@@ -331,42 +332,88 @@ function personalFields_(title,state,memo,previous) {
     previous:state === '完了' && previous === '返信待ち' ? '返信待ち' : '要対応'};
 }
 
-function personalRows_(config) {
+function validDue_(value) {
+  return typeof value === 'string' && (value === '' ||
+    (/^\d{4}-\d{2}-\d{2}$/.test(value) && !!taskTime_(value+' 00:00')));
+}
+
+function personalRows_(config, locations = new Map()) {
   const [header,...rows] = Sheets.Spreadsheets.Values.get(config.sheet.sheetId,
-    "'自分のタスク'!A1:F",{valueRenderOption:'FORMATTED_VALUE'}).values;
-  if (header.join('|') !== 'タスクID|タイトル|状態|メモ|版|完了前の状態') throw new Error('Header');
+    "'自分のタスク'!A1:H",{valueRenderOption:'FORMATTED_VALUE'}).values;
+  if (header.length !== 8 || header.join('|') !== 'タスクID|タイトル|状態|メモ|版|完了前の状態|期限|最終進捗') throw new Error('Header');
   const entries = new Map();
-  for (const row of rows) {
+  for (const [index,row] of rows.entries()) {
     if (!row.some(Boolean)) continue;
-    const [id,title,state,memo='',revision,previous] = row;
+    const [id,title,state,memo='',revision,previous,due='',progressAt=''] = row;
     if (!/^[a-zA-Z0-9_-]{1,64}$/.test(id || '') || entries.has(id) ||
-        !/^[1-9][0-9]{0,8}$/.test(revision)) throw new Error('Invalid row');
-    entries.set(id,{id,revision,...personalFields_(title,state,memo,previous)});
+        !/^[1-9][0-9]{0,8}$/.test(revision) || !validDue_(due) ||
+        (progressAt && (!/^\d{4}-\d\d-\d\d \d\d:\d\d$/.test(progressAt) || !taskTime_(progressAt))))
+      throw new Error('Invalid row');
+    locations.set(id,{number:index+2,row});
+    entries.set(id,{id,revision,...personalFields_(title,state,memo,previous),due,progressAt});
   }
   const props = config.props.getProperties();
   for (const key of Object.keys(props)) {
     if (!key.startsWith(PERSONAL_PREFIX_)) continue;
     const task = JSON.parse(props[key]);
-    if ((entries.get(task.id)?.revision ?? '0') === task.revision) entries.set(task.id,task);
+    const base = entries.get(task.id);
+    if (!base && task.revision === '0') entries.set(task.id,{due:'',progressAt:'',...task,localOnly:true});
+    if (base && (base.revision === task.revision || task.revision === '0')) {
+      // Preserve edits from the read-only release. Never migrate on a GET/resume.
+      entries.set(task.id,{...base,...task,revision:base.revision,pending:true});
+    }
   }
   return Array.from(entries.values(), task => ({...task,
     key:hexBytes_(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,
       'dot-personal-pin-v1:' + task.id, Utilities.Charset.UTF_8)),
-    version:signPagesValue_(['personal',task],config)}));
+    version:signPagesValue_(['personal-v2',task,locations.get(task.id)?.row || null],config)}));
 }
 
 function savePersonal_(config,input) {
-  const rows = personalRows_(config);
+  const locations = new Map();
+  const rows = personalRows_(config,locations);
   const prior = rows.find(row=>row.id === input.id);
-  if (input.id !== '' && (!prior || prior.version !== input.version))
-    return {ok:false,code:'STALE'};
+  const stale = {ok:false,code:'STALE'};
+  if (input.id !== '' && (!prior || prior.version !== input.version)) return stale;
+  if (!validDue_(input.due) || Object.keys(input).some(k=>!['action','nonce','origin','token',
+      'id','version','title','state','memo','due'].includes(k))) return {ok:false,code:'INVALID'};
   const id = prior?.id || 'web-' + Utilities.getUuid();
   const previous = prior?.state === '完了' ? prior.previous : prior?.state;
-  const task = {id,revision:prior?.revision || '0',stamp:Utilities.getUuid(),
-    ...personalFields_(input.title,input.state,input.memo,previous)};
-  if (!prior && rows.length >= 200) return {ok:false,code:'LIMIT'};
-  config.props.setProperty(PERSONAL_PREFIX_ + id, JSON.stringify(task));
-  const personal = personalRows_(config);
-  if (!personal.some(row=>row.stamp === task.stamp)) return {ok:false,code:'STALE'};
+  const fields = personalFields_(input.title,input.state,input.memo,previous);
+  const progressed = !!prior && (fields.state !== prior.state || fields.memo !== prior.memo);
+  const progressAt = progressed ? new Date(Date.now()+9*3600000).toISOString().slice(0,16).replace('T',' ') :
+    prior?.progressAt || '';
+  const task = {id,revision:prior?.revision || '0',...fields,due:input.due,progressAt};
+  const location = locations.get(id);
+  if (!location) {
+    if (!prior && rows.length >= 200) return {ok:false,code:'LIMIT'};
+    task.stamp = Utilities.getUuid();
+    config.props.setProperty(PERSONAL_PREFIX_ + id, JSON.stringify(task));
+    const personal = personalRows_(config);
+    if (!personal.some(row=>row.stamp === task.stamp && row.localOnly)) return stale;
+    return {ok:true,personal};
+  }
+  const {number,row} = location;
+  const target = "'自分のタスク'!";
+  if (Number(task.revision) >= 999999999 || task.title !== prior.title) return stale;
+  if (prior.pending && prior.title !== row[1].trim()) return {ok:false,code:'TITLE_CONFLICT'};
+  const version = String(Number(task.revision)+1);
+  const next = [id,row[1],task.state,task.memo,version,task.state==='完了'?task.previous:'',task.due,progressAt];
+  const values = next.slice(2).map((value,i)=>value === (row[i+2] ?? '') ? null : value);
+  // Re-check identity, version and all fields immediately before writing. Null leaves a cell untouched.
+  const latest = Sheets.Spreadsheets.Values.get(config.sheet.sheetId,target+'A'+number+':H'+number,
+    {valueRenderOption:'FORMATTED_VALUE'}).values?.[0];
+  if (JSON.stringify(latest)!==JSON.stringify(row)) return stale;
+  Sheets.Spreadsheets.Values.update({values:[values]},config.sheet.sheetId,
+    target+'C'+number+':H'+number,{valueInputOption:'RAW'});
+  const confirmed = new Map();
+  let personal = personalRows_(config,confirmed);
+  const saved = confirmed.get(id)?.row;
+  if (!saved || !next.every((value,i)=>value === (saved[i] ?? ''))) return stale;
+  if (prior.pending) {
+    config.props.deleteProperty(PERSONAL_PREFIX_ + id);
+    personal = personalRows_(config);
+    if (!personal.some(r=>r.id===id && r.revision===version && !r.pending)) return stale;
+  }
   return {ok:true,personal};
 }
