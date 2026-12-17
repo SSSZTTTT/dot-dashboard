@@ -347,7 +347,7 @@ function personalRows_(config, locations = new Map()) {
     const [id,title,state,memo='',revision,previous,due='',progressAt=''] = row;
     if (!/^[a-zA-Z0-9_-]{1,64}$/.test(id || '') || entries.has(id) ||
         !/^[1-9][0-9]{0,8}$/.test(revision) || !validDue_(due) ||
-        (progressAt && (!/^\d{4}-\d\d-\d\d \d\d:\d\d$/.test(progressAt) || !taskTime_(progressAt))))
+        (!validDue_(progressAt) && (!/^\d{4}-\d\d-\d\d \d\d:\d\d$/.test(progressAt) || !taskTime_(progressAt))))
       throw new Error('Invalid row');
     locations.set(id,{number:index+2,row});
     entries.set(id,{id,revision,...personalFields_(title,state,memo,previous),due,progressAt});

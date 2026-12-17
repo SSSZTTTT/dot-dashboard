@@ -847,3 +847,39 @@ test('Task-specific keys, legacy mappings, late opt-in, ordering and fallback ar
   assert.equal(run(conf,[...rows,conflict])[3],false);
   assert.equal(run(conf,[...rows,conflict])[1].confirmed.length,1);
 });
+
+test('Personal tasks accept day-only progress without hiding other rows or inventing a time', () => {
+  const rows = [
+    ['タスクID','タイトル','状態','メモ','版','完了前の状態','期限','最終進捗'],
+    ['one','架空 A','完了','','1','返信待ち'],
+    ['two','架空 B','要対応','','1']
+  ];
+  const ctx = vm.createContext({
+    Utilities:{Charset:{},DigestAlgorithm:{},
+      computeHmacSha256Signature:(message,key)=>[...createHmac('sha256',key).update(message).digest()],
+      computeDigest:(_,data)=>[...createHash('sha256').update(data).digest()]},
+    Sheets:{Spreadsheets:{Values:{get(id,range) {
+      assert.equal(range,"'自分のタスク'!A1:H");
+      return {values:rows};
+    }}}}
+  });
+  for (const file of ['Read.gs','Code.gs']) vm.runInContext(readFileSync(new URL('../gas-pages/'+file,import.meta.url),'utf8'),ctx);
+  ctx.readDashboard_=()=>({tasks:[]});
+  const config={secret:'test-only',sheet:{sheetId:'dummy'},props:{getProperties:()=>({}),getProperty:()=>null}};
+  const read=()=>ctx.dashboardWithPins_(config).personal;
+  assert.equal(read().length,2);
+  const last=['three','架空 C','返信待ち','','1','','2032-03-05','2032-02-29'];
+  rows.push(last);
+  const all=read();
+  assert.equal(all?.length,3);
+  assert.equal(all[2].progressAt,'2032-02-29');
+  assert.equal(all[2].due,'2032-03-05');
+  for (const value of ['', '2032-02-29 19:03']) {
+    last[7]=value;
+    assert.equal(read()[2].progressAt,value);
+  }
+  for (const value of ['2031-02-29','2032-02-30','2032-02-29 24:00']) {
+    last[7]=value;
+    assert.throws(()=>ctx.personalRows_(config),/Invalid row/);
+  }
+});
