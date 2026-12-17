@@ -542,6 +542,7 @@ function readDashboard_({sheetId, ranges, shoppingId}, secret) {
   const tasks = [];
   const byId = new Map();
   const [status, plan, results, times] = groups;
+  let regularSkipped = 0;
   for (let i = 1; i < status.length; i++) {
     if (taskText_(status[i]?.[0]) !== '有効') continue;
     const [rawTitle, rawFrequency, next, last] = plan[i] || [];
@@ -553,7 +554,12 @@ function readDashboard_({sheetId, ranges, shoppingId}, secret) {
     const lastRunAt = taskTime_(last);
     const waiting = !next && /Gmail|メール受信/i.test(frequency || '');
     if (!title || !frequency || !label || !checkedAt || (next && !nextAt && !['不明','未定','—','-'].includes(next)) ||
-        (last && !lastRunAt)) throw new Error('Incomplete task');
+        (last && !lastRunAt)) {
+      regularSkipped++;
+      const missing = String(idRows[i]?.[0] ?? '').trim();
+      if (missing) byId.set(missing,null);
+      continue;
+    }
     const state = taskState_(label);
     const recurring = /毎[日週月年時朝晩夜]|平日|曜日|定期|[0-9]+(?:分|時間|日|週|か月)ごと/.test(frequency);
     tasks.push({title, frequency, ...(recurring ? {recurring:true} : {}), state, label, waiting, nextAt, lastRunAt, checkedAt,
@@ -562,7 +568,7 @@ function readDashboard_({sheetId, ranges, shoppingId}, secret) {
     const id = String(idRows[i]?.[0] ?? '').trim();
     if (id) byId.set(id, byId.has(id) ? null : tasks[tasks.length - 1]);
   }
-  if (tasks.length !== Number(count[1])) throw new Error('Incomplete list');
+  if (tasks.length + regularSkipped !== Number(count[1])) throw new Error('Incomplete list');
   for (const [id, task] of byId) {
     if (task) task.key = cardKey_(id);
   }
@@ -580,5 +586,5 @@ function readDashboard_({sheetId, ranges, shoppingId}, secret) {
   if (secret) comparisonFields_(tasks, progressComplete ? milestones : new Map(), hasLinks, Date.now(), secret);
   tasks.sort((a, b) => Number(b.review) - Number(a.review) ||
     (Date.parse(a.nextAt) || Infinity) - (Date.parse(b.nextAt) || Infinity));
-  return {tasks, completed, memos, reflectedAt, fetchedAt: new Date().toISOString(), progressComplete};
+  return {tasks, completed, memos, reflectedAt, regularSkipped, fetchedAt: new Date().toISOString(), progressComplete};
 }

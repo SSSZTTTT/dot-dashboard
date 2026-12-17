@@ -19,7 +19,7 @@ test('Pages GAS authorizes one-time Google codes and expires, renews, and revoke
   let exchanged = false;
   let now = Date.now();
   let locked = false;
-  let count = 3;
+  let count = 3, badRow = false;
   let cardSettings = [];
   let memoTab = true;
   const idleTime = 30 * 24 * 60 * 60 * 1000;
@@ -79,19 +79,19 @@ test('Pages GAS authorizes one-time Google codes and expires, renews, and revoke
     }},
     Sheets: {Spreadsheets: {Values: {get(id,range) {
       assert.equal(id,'synthetic-id');
-      if (range==="'自分のタスク'!A2:H2") {
+      if (range==="'自分のタスク'!A2:"+(manual[0].length===9?"I":"H")+"2") {
         assert.ok(locked);
         if (conflict) manual[1][3] = '競合';
         return {values:[manual[1].slice()]};
       }
-      assert.equal(range,"'自分のタスク'!A1:H");
+      assert.equal(range,"'自分のタスク'!A1:I");
       return {values:manual.map(row=>row.slice())};
     }, update(body,id,range,options) {
       assert.ok(locked);
       assert.equal(id,'synthetic-id');
-      assert.equal(range,"'自分のタスク'!C2:H2");
+      assert.equal(range,"'自分のタスク'!C2:"+(manual[0].length===9?"I":"H")+"2");
       assert.equal(options.valueInputOption,'RAW');
-      assert.equal(body.values[0].length,6);
+      assert.equal(body.values[0].length,manual[0].length-2);
       writes++;
       body.values[0].forEach((v,i)=>{if (v!==null) manual[1][i+2]=v;});
       if (afterWrite) manual[1][3] = '競合後';
@@ -115,7 +115,7 @@ test('Pages GAS authorizes one-time Google codes and expires, renews, and revoke
       return {valueRanges: [
         {values: [['状態'], ['停止'], ['有効'], [], ['有効'], ['有効']]},
         {values: [['タスク名', '実行時刻・頻度', '次回実行予定（JST）', '最終起動記録（JST）'],
-          ['除外対象'], ['架空 <script>', '毎日', '2026/12/15 18:00'], [], ['架空の予定', 'メール受信'], ['架空のイベント', 'Gmail']]},
+          ['除外対象'], ['架空 <script>', '毎日', '2026/12/15 18:00'], [], ['架空の予定', 'メール受信'], ['架空のイベント', badRow ? '' : 'Gmail']]},
         {values: [['直近実行結果'], [], ['一部未確認'], [], ['未実行（予定前）'], ['正常']]},
         {values: [['結果確認日時（JST）'], [], ['2026-12-11 10:00 JST'], [], ['2026-12-11 10:00 JST'], ['2026-12-11 10:00 JST']]},
         {values: [['2026-12-11 03:00 JST 時点（毎日03:00差分更新）'], ['稼働中 ' + count + '件']]},
@@ -271,6 +271,19 @@ test('Pages GAS authorizes one-time Google codes and expires, renews, and revoke
   assert.equal(edit(fresh).ok,false);
   manual.pop();
   assert.equal(writes,6);
+  afterWrite = false;
+  const currentRow = ()=>result(post(resume)).data.personal[0];
+  assert.equal(edit(currentRow(),{checkOn:'2032-03-04'}).ok,false);
+  manual[0].push('次に確認する日');
+  const priorCheck = currentRow();
+  assert.equal(edit(priorCheck,{checkOn:'2032-02-31'}).ok,false);
+  const checked = edit(priorCheck,{checkOn:'2032-03-04'}).personal[0];
+  assert.equal(manual[1][8],'2032-03-04');
+  assert.equal(checked.progressAt,priorCheck.progressAt);
+  assert.equal(checked.due,priorCheck.due);
+  assert.equal(edit(checked,{due:''}).personal[0].checkOn,'2032-03-04');
+  assert.equal(edit(currentRow(),{checkOn:''}).personal[0].checkOn,'');
+  assert.equal(manual[1][8],'');
   now += idleTime - 1;
   const exchangeCount = exchanges;
   assert.equal(result(post(resume)).data.tasks[0].title, '架空 <script>');
@@ -281,8 +294,8 @@ test('Pages GAS authorizes one-time Google codes and expires, renews, and revoke
   assert.equal(sessions()[0].expiresAt, now + idleTime);
   now += idleTime;
   assert.equal(result(post(resume)).code, 'AUTH_REQUIRED');
-  assert.equal(reads, 4);
-  assert.equal(shoppingReads.length,4);
+  assert.equal(reads, 7);
+  assert.equal(shoppingReads.length,7);
 
   const signIn = () => {
     exchanged = false;
@@ -312,8 +325,16 @@ test('Pages GAS authorizes one-time Google codes and expires, renews, and revoke
     return rest;
   }));
   assert.ok(legacy.progressComplete);
+  badRow = true;
+  const skipped = result(post({...resume,token:latestToken})).data;
+  assert.equal(skipped.tasks.length,2);
+  assert.equal(skipped.regularSkipped,1);
+  badRow = false;
   count = 4;
-  assert.deepEqual(result(post({...resume, token: latestToken})), {ok: false, code: 'READ_FAILED'});
+  const partial = result(post({...resume, token: latestToken}));
+  assert.equal(partial.ok,true);
+  assert.equal(partial.data.tasks,null);
+  assert.ok(Array.isArray(partial.data.personal));
   assert.ok(result(post({action: 'logout', token: latestToken})).ok);
   assert.equal(result(post({...resume, token: latestToken})).code, 'AUTH_REQUIRED');
   assert.equal(sessions().length, 4);
@@ -399,7 +420,7 @@ test('Only valid owner sessions can read and save an ordered set under the gener
       waitLock(){assert.ok(!locked);locked=true;},releaseLock(){locked=false;}
     })},
     Sheets:{Spreadsheets:{Values:{get(id,range) {
-      assert.equal(range,"'自分のタスク'!A1:H");
+      assert.equal(range,"'自分のタスク'!A1:I");
       return {values:[['タスクID','タイトル','状態','メモ','版','完了前の状態','期限','最終進捗'],manual]};
     },batchGet(id,opts) {
       reads++;
@@ -859,7 +880,7 @@ test('Personal tasks accept day-only progress without hiding other rows or inven
       computeHmacSha256Signature:(message,key)=>[...createHmac('sha256',key).update(message).digest()],
       computeDigest:(_,data)=>[...createHash('sha256').update(data).digest()]},
     Sheets:{Spreadsheets:{Values:{get(id,range) {
-      assert.equal(range,"'自分のタスク'!A1:H");
+      assert.equal(range,"'自分のタスク'!A1:I");
       return {values:rows};
     }}}}
   });
@@ -881,5 +902,14 @@ test('Personal tasks accept day-only progress without hiding other rows or inven
   for (const value of ['2031-02-29','2032-02-30','2032-02-29 24:00']) {
     last[7]=value;
     assert.throws(()=>ctx.personalRows_(config),/Invalid row/);
+    const snapshot=ctx.dashboardWithPins_(config);
+    assert.equal(snapshot.personalSkipped,1);
+    assert.equal(snapshot.personal.length,2);
   }
+  rows.pop();
+  rows.push(rows[1].slice());
+  assert.equal(ctx.dashboardWithPins_(config).personalSkipped,2);
+  ctx.readDashboard_=()=>{throw Error('offline')};
+  assert.equal(ctx.dashboardWithPins_(config).tasks,null);
+  assert.equal(read().length,1);
 });

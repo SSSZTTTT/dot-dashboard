@@ -58,7 +58,7 @@ svg{width:18px;height:18px;flex-shrink:0;fill:none;stroke:currentColor;stroke-wi
 .facts span{white-space:nowrap}
 .facts time{margin-left:6px;color:#e1e6f0}
 .note{display:block;color:#929baa;font-size:12px;margin-top:5px}
-#notice{color:var(--amber);margin-top:10px}
+#regularStatus,#notice{color:var(--amber);margin-top:10px}
 nav{display:flex;gap:6px;margin:18px 0 14px;border-bottom:1px solid var(--line)}
 nav button{display:flex;align-items:center;gap:7px;color:var(--sub);font-size:13px;position:relative;padding:0 13px 9px;font-weight:600}
 nav b{font-size:13px;font-weight:600;font-variant-numeric:tabular-nums}
@@ -274,6 +274,8 @@ summary>.memo-line b{flex:1 1 86px;min-width:0;white-space:nowrap;overflow:hidde
     </dialog>
     <p id="notice" role="alert" hidden>一部の進捗を表示できません。進捗記録の入力を確認してください。</p>
     <dialog id="personal" aria-labelledby="editTitle"></dialog>
+    <p id="regularStatus" role="status" hidden></p>
+    <div class="highlights" id="today"></div>
     <nav aria-label="絞り込み" id="filters"></nav>
     <button id="addTask" hidden>＋ タスクを追加</button>
     <p id="taskStatus" role="status"></p>

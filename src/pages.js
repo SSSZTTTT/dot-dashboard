@@ -126,7 +126,15 @@ function loadGoogle() {
     document.head.append(script);
   });
 }
-function resetView() {
+const todayBox = document.getElementById('today');
+const regularStatus = document.getElementById('regularStatus');
+let snapshot, updateToday;
+function resetView(refreshing = false) {
+  if (!refreshing) snapshot = undefined;
+  updateToday = undefined;
+  todayBox.replaceChildren();
+  regularStatus.textContent = '';
+  personal.oncancel = personal.onclose = null;
   personal.close();
   personal.replaceChildren();
   addTask.hidden = true;
@@ -313,6 +321,7 @@ function expireBars() {
   if (section && !section.querySelector('.memo')) section.remove();
   const highlights = document.querySelector('#tasks .highlights');
   if (highlights) nearest = Math.min(nearest, summaryViews.get(highlights)(now));
+  if (updateToday) nearest = Math.min(nearest,updateToday(now));
   if (Number.isFinite(nearest)) expiryTimer = setTimeout(expireBars, Math.min(nearest - now, 2147483647));
 }
 document.addEventListener('visibilitychange', expireBars);
@@ -787,6 +796,7 @@ async function savePins(keys) {
     if (!check?.ok || !Array.isArray(check.pins?.keys) || !Number.isSafeInteger(check.pins.version)) throw Error();
     const remote = check.pins;
     const confirmed = result.ok && result.version === remote.version && JSON.stringify(keys) === JSON.stringify(remote.keys);
+    if (snapshot?.token === session) snapshot.pins = {value:remote,at:new Date().toISOString()};
     state.version = remote.version;
     state.local = [];
     pins = new Set(remote.keys.filter(key=>state.names.has(key)));
@@ -1115,9 +1125,10 @@ function personalView(data, redraw) {
   notice.setAttribute('role','status');
   const current = generation;
   let busy = false;
-  taskStatus.textContent = data.personal === null ? '手動タスクを取得できません。更新して再確認してください。' : '';
+  const readOnly = !!data.manualWarning;
+  taskStatus.textContent = data.manualWarning || '';
   addTask.hidden = !Array.isArray(data.personal);
-  addTask.disabled = false;
+  addTask.disabled = readOnly;
   addTask.onclick = ()=>edit(null);
   personal.oncancel = e=>{ if (busy) e.preventDefault(); };
   personal.onclose = ()=>personal.replaceChildren();
@@ -1127,8 +1138,8 @@ function personalView(data, redraw) {
     button.onclick = click;
     return button;
   }
-  async function save(row,title,state,memo,due=row?.due || '') {
-    if (busy) return;
+  async function save(row,title,state,memo,due=row?.due || '',checkOn=row?.checkOn || '') {
+    if (busy || readOnly || current !== generation) return;
     busy = true;
     const status = personal.open ? notice : taskStatus;
     function disable(value) {
@@ -1138,12 +1149,13 @@ function personalView(data, redraw) {
     disable(true);
     status.textContent = '保存中…';
     try {
-      const reply = await request('savePersonal',{token:session,id:row?.id || '',version:row?.version,title,state,memo,...(sheetSync ? {due} : {})});
+      const reply = await request('savePersonal',{token:session,id:row?.id || '',version:row?.version,title,state,memo,...(sheetSync ? {due} : {}),...(data.personalCheck ? {checkOn} : {})});
       if (current !== generation) return;
       if (reply?.ok && Array.isArray(reply.personal)) {
         personal.close();
         taskStatus.textContent = '';
         data.personal = reply.personal;
+        if (snapshot?.token === session) snapshot.manual = {personal:reply.personal,at:new Date().toISOString()};
         redraw();
         return;
       }
@@ -1182,6 +1194,18 @@ function personalView(data, redraw) {
     clearDue.className = 'clear-due';
     if (sheetSync) form.append(clearDue);
     else due.parentElement.remove();
+    let check;
+    if (data.personalCheck) {
+      check = field('次に確認する日（任意・日本時間）','input');
+      check.type = 'date';
+      check.max = due.max;
+      check.value = row?.checkOn || '';
+      const clearCheck = action('確認日をクリア',()=>{ check.value = ''; check.focus(); });
+      clearCheck.className = 'clear-due';
+      form.append(clearCheck);
+      state.onchange = ()=>{ check.parentElement.hidden = clearCheck.hidden = state.value !== '返信待ち'; };
+      state.onchange();
+    }
     const memo = field('メモ（任意）','textarea',500);
     memo.value = row?.memo || '';
     const actions = element('div'), submit = element('button','保存');
@@ -1194,7 +1218,7 @@ function personalView(data, redraw) {
     form.append(actions);
     form.onsubmit = e=>{
       e.preventDefault();
-      if (title.value.trim()) void save(row,title.value,state.value,memo.value,due.value);
+      if (title.value.trim()) void save(row,title.value,state.value,memo.value,due.value,check?.value);
       else title.focus();
     };
     const titleLabel = element('h2',row?'タスクを編集':'タスクを追加');
@@ -1209,6 +1233,7 @@ function personalView(data, redraw) {
     const item = element('li'), details = element('details'), summary = element('summary');
     const line = element('div'), badge = element('span',row.state);
     item.className = 'manual';
+    item.manualId = row.id;
     line.className = 'statusline';
     badge.className = 'state';
     badge.dataset.tone = finished ? 'done' : row.state === '要対応' ? 'warn' : 'good';
@@ -1225,11 +1250,12 @@ function personalView(data, redraw) {
     const toggle = action(finished?'戻す':'完了',()=>save(row,row.title,finished?row.previous:'完了',row.memo));
     toggle.className = 'primary';
     const change = action('編集',()=>edit(row));
-    change.disabled = toggle.disabled = busy;
+    change.disabled = toggle.disabled = busy || readOnly;
     actions.append(change,toggle);
     if (row.localOnly || row.pending) info.append(element('div',row.localOnly ?
       'ダッシュボード内のみ' : '未同期の編集あり・編集画面で確認して保存'));
     if (row.due && finished) info.append(element('div','期限 '+row.due));
+    if (row.checkOn && row.state === '返信待ち') info.append(element('div','次に確認する日 '+row.checkOn));
     if (row.progressAt) info.append(element('div','最終進捗 '+row.progressAt+' JST'));
     info.append(element('p',row.memo || 'メモなし'),actions);
     details.append(summary,info);
@@ -1238,18 +1264,100 @@ function personalView(data, redraw) {
   };
 }
 
-function showDashboard(data) {
-  if (!Array.isArray(data?.tasks) || !Number.isFinite(Date.parse(data.fetchedAt)) ||
-      !Number.isFinite(Date.parse(data.reflectedAt))) throw new Error('Expected task list');
-  initPinView(data);
+// The snapshot lives only for this authenticated document, across explicit refreshes.
+function displaySnapshot(input) {
+  if (!Number.isFinite(Date.parse(input?.fetchedAt))) throw new Error('Expected snapshot');
+  if (!validSession(session) || snapshot?.token !== session) snapshot = {token:session};
+  const data = {...input};
+  const previous = at=>'前回取得分（'+dateFormatter.format(new Date(at))+' JST）';
+  const regularFailed = !Array.isArray(input.tasks) || !Number.isFinite(Date.parse(input.reflectedAt));
+  if (regularFailed) {
+    Object.assign(data,snapshot.regular || {tasks:[],completed:[],memos:[],reflectedAt:null});
+    data.regularWarning = '実行タスクを取得できません。' + (snapshot.regular ? previous(snapshot.regular.at) : '更新してください。');
+  } else if (input.regularSkipped) {
+    data.regularWarning = '実行タスク '+input.regularSkipped+' 件を読み飛ばしました。入力を確認して更新してください。';
+  } else {
+    const {tasks,completed,memos,reflectedAt,progressComplete,fetchedAt:at} = input;
+    snapshot.regular = {tasks,completed,memos,reflectedAt,progressComplete,at};
+  }
+  if (input.personal === null) {
+    data.personal = snapshot.manual?.personal || null;
+    data.manualWarning = '手動タスクを取得できません。' + (snapshot.manual ? previous(snapshot.manual.at) : '更新して再確認してください。');
+    data.manualStale = true;
+  } else if (input.personalSkipped) {
+    data.manualWarning = '手動タスク '+input.personalSkipped+' 件を読み飛ばしました。入力を確認して更新してください。';
+  } else if (Array.isArray(input.personal)) {
+    snapshot.manual = {personal:input.personal,at:input.personalFetchedAt || input.fetchedAt};
+  }
+  if (input.pins === null && snapshot.pins) {
+    data.pins = snapshot.pins.value;
+    data.pinWarning = 'ピンは'+previous(snapshot.pins.at)+'です。更新してください。';
+  } else if (input.pins && Array.isArray(input.pins.keys)) {
+    snapshot.pins = {value:input.pins,at:input.fetchedAt};
+  }
+  data.incomplete = !!(data.manualWarning || data.regularWarning);
+  return data;
+}
 
-  const recent = recentChanges(data);
+function todayView(rows) {
+  let rendered;
+  return now=>{
+    const day = 86400000, jst = now + 9*3600000;
+    const midnight = now + day - jst%day;
+    const today = new Date(jst).toISOString().slice(0,10);
+    if (rendered === today) return midnight;
+    rendered = today;
+    const horizon = new Date(jst+3*day).toISOString().slice(0,10);
+    const entries = [];
+    for (const row of rows) {
+      const due = row.due && row.due <= horizon;
+      const check = row.state === '返信待ち' && row.checkOn && row.checkOn <= today;
+      if (!due && !check) continue;
+      const labels = [];
+      if (due) labels.push(row.due < today ? '期限切れ '+row.due.slice(5) : row.due === today ? '今日期限' : row.due.slice(5)+' 期限');
+      if (check) labels.push('返信を確認');
+      entries.push({row,at:due && row.due <= today ? row.due : check ? today : row.due,label:labels.join('・')});
+    }
+    todayBox.replaceChildren();
+    const section = element('section');
+    section.className = 'urgent';
+    section.append(element('h2','今日・期限間近'));
+    for (const {row,label} of entries.sort((a,b)=>a.at.localeCompare(b.at))) {
+      const button = element('button');
+      button.append(element('span',row.title),element('b',label),icon('chev'));
+      button.onclick = ()=>{
+        if (filter !== 'all') filters.querySelector('[data-key="all"]').click();
+        const target = [...document.querySelectorAll('#tasks > ul .manual')].find(el=>el.manualId === row.id);
+        if (!target) return;
+        target.querySelector('details').open = true;
+        target.querySelector('summary').focus({preventScroll:true});
+        requestAnimationFrame(()=>target.scrollIntoView({block:'center'}));
+      };
+      section.append(button);
+    }
+    if (entries.length) todayBox.append(section);
+    return midnight;
+  };
+}
+
+function showDashboard(input) {
+  const data = displaySnapshot(input);
+  regularStatus.textContent = data.regularWarning || '';
+  regularStatus.hidden = !data.regularWarning;
+  initPinView(data);
+  if (data.incomplete || data.pinWarning) {
+    syncPins ??= {};
+    syncPins.blocked = managePins.disabled = true;
+    pinMessage.textContent = data.pinWarning || '取得に不足があるためピンの変更を停止中です。';
+  }
+  const recent = data.regularWarning ? {changes:new Map()} : recentChanges(data);
   const isDone = row=>!row.cancelled && row.progress?.visible && Number.isFinite(Date.parse(row.progress.completedAt));
   const archived = [...new Set([...data.tasks.filter(isDone),...(data.completed || []).filter(isDone)])];
   const active = data.tasks.filter(row=>!isDone(row));
   const manualCard = personalView(data,renderGroups);
   function renderGroups() {
     const manual = (data.personal || []).filter(row=>row.state !== '完了');
+    updateToday = todayView(data.manualStale ? [] : manual);
     const matching = key=>manual.filter(row=>key === 'all' || (key === 'review' && row.state === '要対応') ||
       (key === 'waiting' && row.state === '返信待ち'));
     const done = (data.personal || []).filter(row=>row.state === '完了');
@@ -1295,7 +1403,7 @@ function showDashboard(data) {
         list.append(item);
       }
       arrangePins(list);
-      const empty = element('p', key === 'progress' ? '進捗記録に表示できる項目がありません。' : '該当するタスクはありません。');
+      const empty = element('p', data.incomplete ? '一部のタスクを取得できません。' : key === 'progress' ? '進捗記録に表示できる項目がありません。' : '該当するタスクはありません。');
       empty.className = 'empty';
       const container = document.getElementById('tasks');
       cardSizes?.disconnect();
@@ -1312,7 +1420,7 @@ function showDashboard(data) {
         const section = element('details');
         section.className = 'completed';
         const count = done.length + archived.length;
-        const toggle = element('summary', '完了済み（' + count + '）');
+        const toggle = element('summary', '完了済み（' + count + (data.incomplete ? '・一部未取得' : '') + '）');
         toggle.append(icon('chev'));
         const archive = element('ul');
         for (const row of done) archive.append(manualCard(row));
@@ -1324,7 +1432,7 @@ function showDashboard(data) {
         section.append(toggle);
         if (count) section.append(archive);
         else {
-          const hint = element('p',data.personal === null || data.progressComplete === false ?
+          const hint = element('p',data.incomplete || data.progressComplete === false ?
             '完了済みの情報を一部取得できません。' : '完了済みのタスクはありません。');
           hint.className = 'empty';
           section.append(hint);
@@ -1356,6 +1464,7 @@ function showDashboard(data) {
   const facts = element('span');
   facts.className = 'facts';
   for (const [name, at] of [['シート最終反映', data.reflectedAt], ['画面取得', data.fetchedAt]]) {
+    if (!at) continue;
     const fact = element('span', name);
     fact.append(timestamp(at));
     facts.append(fact);
@@ -1400,6 +1509,7 @@ async function restoreSession() {
 }
 
 async function prepare() {
+  snapshot = undefined;
   const current = ++generation;
   client = undefined;
   login.textContent = 'Google でログイン';
@@ -1505,7 +1615,7 @@ function initPages() {
   });
   clear.addEventListener('click', logout);
   refresh.addEventListener('click', () => {
-    resetView();
+    resetView(true);
     void restoreSession();
   });
   window.addEventListener('storage', event => {

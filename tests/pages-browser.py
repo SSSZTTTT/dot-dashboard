@@ -724,6 +724,7 @@ def check_pin_sync(browser, address, source):
 
 
 def check_personal(browser,address,source):
+    override = {}
     rows = []
     key,first,second = 'a'*64,'b'*64,'c'*64
     pins = {'version':1,'keys':[first,second]}
@@ -739,6 +740,7 @@ def check_personal(browser,address,source):
             data['tasks'][0]['key'] = first
             data['tasks'][1]['key'] = second
             data['pins'] = pins
+            data.update(override)
             result = {'ok':True,'data':data}
         elif req['action'] == 'savePins':
             assert req['personal'] and req['version']==pins['version']
@@ -750,7 +752,7 @@ def check_personal(browser,address,source):
             assert req['action'] == 'savePersonal'
             old = rows[0] if rows else {}
             rows[:] = [dict(id='sample',key=key,localOnly=True,version='v',state=req['state'],previous=old.get('state','要対応'),
-                           title=req['title'],memo=req['memo'],due=req['due'])]
+                           title=req['title'],memo=req['memo'],due=req['due'],checkOn=req.get('checkOn',''))]
             result = {'ok':True,'personal':rows}
         reply = {'type':'DOT_DASHBOARD_REPLY','nonce':req['nonce'],'result':result}
         route.fulfill(content_type='text/html',body='<script>top.postMessage('+json.dumps(reply)+
@@ -875,6 +877,73 @@ def check_personal(browser,address,source):
     a.reload()
     active.locator('.next').wait_for()
     assert active.locator('.next').inner_text()=='期限 2033-05-06'
+    override.update(personalCheck=True,personalFetchedAt='2032-02-28T14:59:00Z')
+    rows[0].update(state='返信待ち',checkOn='',due='2032-03-03')
+    a.add_init_script("Date.now=()=>Date.parse('2032-02-28T14:59:59Z')")
+    a.reload()
+    active.wait_for()
+    assert a.locator('#today button').count()==0
+    a.evaluate("Date.now=()=>Date.parse('2032-02-28T15:00:00Z'); expireBars()")
+    a.locator('#today button').tap()
+    assert active.locator('details').evaluate('el=>el.open')
+    btn(a,'編集').tap()
+    dates=a.locator('#personal input[type=date]')
+    dates.first.fill('2032-03-11')
+    dates.last.fill('2032-03-01')
+    btn(a,'保存').tap()
+    a.locator('#personal').wait_for(state='hidden')
+    assert not a.locator('#today button').count()
+    b.reload()
+    b.locator('.manual summary').click()
+    assert '次に確認する日 2032-03-01' in b.locator('.manual').inner_text()
+    a.evaluate("Date.now=()=>Date.parse('2032-02-29T15:00:00Z'); expireBars()")
+    a.locator('#today button').tap()
+    btn(a,'編集').tap()
+    btn(a,'確認日をクリア').tap()
+    btn(a,'保存').tap()
+    a.locator('#personal').wait_for(state='hidden')
+    assert not rows[0]['checkOn'] and not a.locator('#today button').count()
+    rows[0].update(due='2032-02-28',checkOn='2032-03-01')
+    a.reload()
+    a.locator('#today button').tap()
+    assert '今日期限' in a.locator('#today').inner_text()
+    assert a.evaluate('document.documentElement.scrollWidth<=innerWidth')
+    btn(a,'完了').tap()
+    a.locator('.completed .manual').wait_for(state='attached')
+    assert not a.locator('#today button').count()
+    rows[0].update(state='返信待ち',due='2032-02-27')
+    a.reload()
+    a.locator('#today button').wait_for()
+    assert '期限切れ' in a.locator('#today').inner_text()
+    def refresh():
+        a.locator('#refresh').tap()
+        a.locator('#refresh').wait_for()
+    override.update(personal=None)
+    refresh()
+    assert '前回取得分' in a.locator('#taskStatus').inner_text() and '23:59' in a.locator('#taskStatus').inner_text()
+    assert a.locator('.manual').count()==1 and a.locator('#managePins').is_disabled()
+    active.locator('summary').tap()
+    assert btn(a,'編集').is_disabled()
+    a.reload()
+    a.locator('#refresh').wait_for()
+    assert '前回取得分' not in a.locator('#taskStatus').inner_text() and not a.locator('.manual').count()
+    assert a.locator('#tasks h3').count()>0
+    override.pop('personal')
+    override.update(personalSkipped=1)
+    refresh()
+    assert '1 件' in a.locator('#taskStatus').inner_text() and a.locator('.manual').count()==1
+    override.clear()
+    override.update(tasks=None)
+    refresh()
+    assert '前回取得分' in a.locator('#regularStatus').inner_text() and a.locator('#tasks h3').count()>1
+    override.clear()
+    refresh()
+    assert a.locator('#managePins').is_enabled() and not a.locator('#taskStatus').inner_text()
+    a.evaluate("data=>{session='f'.repeat(64);showDashboard({...data,personal:null})}",fixture)
+    assert not a.locator('.manual').count() and '前回取得分' not in a.locator('#taskStatus').inner_text()
+    a.evaluate("resetView()")
+    assert not a.locator('#today button').count()
+    print('partial recovery, JST dates and check days passed')
     for page in (a,b):
         page.evaluate("""data => {
             const progress = {visible:true,kind:'作業',stage:'完了',at:data.fetchedAt,completedAt:data.fetchedAt,
