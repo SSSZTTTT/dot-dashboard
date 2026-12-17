@@ -1470,9 +1470,7 @@ function showDashboard(input) {
     fact.append(timestamp(at));
     facts.append(fact);
   }
-  const note = element('span', '予定・結果はシート反映時点 ｜ 毎日 03:00 差分更新（JST）');
-  note.className = 'note';
-  message.replaceChildren(facts, note);
+  message.replaceChildren(facts);
   document.getElementById('notice').hidden = data.progressComplete !== false;
   dashboard.hidden = false;
   refresh.hidden = false;
