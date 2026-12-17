@@ -751,7 +751,7 @@ def check_personal(browser,address,source):
         else:
             assert req['action'] == 'savePersonal'
             old = rows[0] if rows else {}
-            rows[:] = [dict(id='sample',key=key,localOnly=True,version='v',state=req['state'],previous=old.get('state','要対応'),
+            rows[:] = [dict(id='sample',key=key,localOnly=old.get('localOnly',True),version='v',state=req['state'],previous=old.get('state','要対応'),
                            title=req['title'],memo=req['memo'],due=req['due'],checkOn=req.get('checkOn',''))]
             result = {'ok':True,'personal':rows}
         reply = {'type':'DOT_DASHBOARD_REPLY','nonce':req['nonce'],'result':result}
@@ -877,6 +877,29 @@ def check_personal(browser,address,source):
     a.reload()
     active.locator('.next').wait_for()
     assert active.locator('.next').inner_text()=='期限 2033-05-06'
+    override.update(personalTitleEdit=True,personalCheck=True)
+    rows[0].update(state='返信待ち',checkOn='2033-04-01')
+    pins['keys'].insert(0,key)
+    a.reload()
+    active.locator('summary').tap()
+    btn(a,'編集').tap()
+    rename=a.locator('#personal input:not([type=date])')
+    assert rename.is_editable()
+    old_title=rows[0]['title']
+    rename.fill('　 ')
+    btn(a,'保存').tap()
+    assert a.locator('#personal').is_visible() and rows[0]['title']==old_title
+    rename.fill('架空の変更後タイトル')
+    btn(a,'保存').tap()
+    a.locator('#personal').wait_for(state='hidden')
+    for page in (a,b):
+        page.reload()
+        page.locator('.manual h3').filter(has_text='架空の変更後タイトル').wait_for(timeout=5000)
+        assert page.locator('.manual .pin').get_attribute('aria-pressed')=='true'
+        assert page.locator('#tasks > ul h3').first.inner_text()=='架空の変更後タイトル'
+        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+    assert rows[0]['due']=='2033-05-06' and rows[0]['checkOn']=='2033-04-01'
+    print('Manual rename, empty title rejection, reload and pins passed')
     override.update(personalCheck=True,personalFetchedAt='2032-02-28T14:59:00Z')
     rows[0].update(state='返信待ち',checkOn='',due='2032-03-03')
     a.add_init_script("Date.now=()=>Date.parse('2032-02-28T14:59:59Z')")

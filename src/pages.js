@@ -1181,7 +1181,8 @@ function personalView(data, redraw) {
     }
     const title = field('タイトル','input',100);
     title.required = true;
-    title.readOnly = sheetSync && !!row && !row.localOnly;
+    title.readOnly = sheetSync && !!row && !row.localOnly && (data.personalTitleEdit !== true || !!row.pending);
+    title.oninput = ()=>title.setCustomValidity(title.value.trim() ? '' : 'タイトルを入力してください。');
     title.value = row?.title || '';
     const state = field('状態','select');
     for (const value of ['要対応','返信待ち','完了']) state.add(new Option(value,value));

@@ -190,6 +190,7 @@ function dashboardWithPins_(config) {
     data.personalCheck = report.hasCheck;
     data.personalFetchedAt = new Date().toISOString();
     data.personalSync = true;
+    data.personalTitleEdit = true;
   } catch (_) {
     data.personal = null;
   }
@@ -430,19 +431,30 @@ function savePersonal_(config,input) {
   }
   const {number,row} = location;
   const target = "'自分のタスク'!";
-  if (Number(task.revision) >= 999999999 || task.title !== prior.title) return stale;
+  if (Number(task.revision) >= 999999999) return stale;
+  const rename = task.title !== prior.title;
+  if (rename && prior.pending) return stale;
   if (prior.pending && prior.title !== row[1].trim()) return {ok:false,code:'TITLE_CONFLICT'};
   const version = String(Number(task.revision)+1);
   const next = [id,row[1],task.state,task.memo,version,task.state==='完了'?task.previous:'',task.due,progressAt];
   const end = location.hasCheck ? ':I' : ':H';
   if (location.hasCheck) next.push(task.checkOn);
-  const values = next.slice(2).map((value,i)=>value === (row[i+2] ?? '') ? null : value);
+  // A title-only save must preserve raw cells, including whitespace and date-only progress.
+  const titleOnly = rename && !progressed && task.due === prior.due &&
+    (input.checkOn === undefined || input.checkOn === prior.checkOn);
+  if (rename) next[1] = task.title;
+  if (titleOnly) {
+    for (const i of [2,3,5,6,7,8]) if (i < next.length) next[i] = row[i] ?? '';
+  }
+  const start = rename ? 1 : 2;
+  const values = next.slice(start,titleOnly ? 5 : next.length)
+    .map((value,i)=>value === (row[i+start] ?? '') ? null : value);
   // Re-check identity, version and all fields immediately before writing. Null leaves a cell untouched.
   const latest = Sheets.Spreadsheets.Values.get(config.sheet.sheetId,target+'A'+number+end+number,
     {valueRenderOption:'FORMATTED_VALUE'}).values?.[0];
   if (JSON.stringify(latest)!==JSON.stringify(row)) return stale;
   Sheets.Spreadsheets.Values.update({values:[values]},config.sheet.sheetId,
-    target+'C'+number+end+number,{valueInputOption:'RAW'});
+    target+(rename ? 'B' : 'C')+number+(titleOnly ? ':E' : end)+number,{valueInputOption:'RAW'});
   const confirmed = new Map();
   let personal = personalRows_(config,confirmed);
   const saved = confirmed.get(id)?.row;

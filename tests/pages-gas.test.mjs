@@ -89,11 +89,13 @@ test('Pages GAS authorizes one-time Google codes and expires, renews, and revoke
     }, update(body,id,range,options) {
       assert.ok(locked);
       assert.equal(id,'synthetic-id');
-      assert.equal(range,"'自分のタスク'!C2:"+(manual[0].length===9?"I":"H")+"2");
+      const rename = range === "'自分のタスク'!B2:E2";
+      if (rename) assert.deepEqual(Array.from(body.values[0].slice(1,3)),[null,null]);
+      else assert.equal(range,"'自分のタスク'!C2:"+(manual[0].length===9?"I":"H")+"2");
       assert.equal(options.valueInputOption,'RAW');
-      assert.equal(body.values[0].length,manual[0].length-2);
+      assert.equal(body.values[0].length,rename ? 4 : manual[0].length-2);
       writes++;
-      body.values[0].forEach((v,i)=>{if (v!==null) manual[1][i+2]=v;});
+      body.values[0].forEach((v,i)=>{if (v!==null) manual[1][i+(rename?1:2)]=v;});
       if (afterWrite) manual[1][3] = '競合後';
     }, batchGet(id, options) {
       if (id !== 'synthetic-id') {
@@ -248,7 +250,7 @@ test('Pages GAS authorizes one-time Google codes and expires, renews, and revoke
   const restored = edit(finished,{state:finished.previous}).personal[0];
   assert.notEqual(restored.progressAt,finished.progressAt);
   now += 60000;
-  assert.equal(edit(restored,{title:'タイトル変更'}).ok,false);
+  assert.equal(edit(restored,{title:'　 '}).ok,false);
   const cleared = edit(restored,{due:''}).personal[0];
   assert.equal(cleared.progressAt,restored.progressAt);
   assert.equal(cleared.due,'');
@@ -284,6 +286,24 @@ test('Pages GAS authorizes one-time Google codes and expires, renews, and revoke
   assert.equal(edit(checked,{due:''}).personal[0].checkOn,'2032-03-04');
   assert.equal(edit(currentRow(),{checkOn:''}).personal[0].checkOn,'');
   assert.equal(manual[1][8],'');
+  manual[1][3]='  架空のメモ  ';
+  manual[1][7]='2032-02-29';
+  manual[1][8]='2032-03-01';
+  const before = manual[1].slice();
+  const old = currentRow();
+  assert.equal(edit(old,{title:''}).ok,false);
+  assert.equal(edit(old,{title:'x'.repeat(101)}).ok,false);
+  const renamed = edit(old,{title:' =架空の新名称 ',checkOn:old.checkOn}).personal[0];
+  assert.equal(renamed.key,old.key);
+  assert.equal(renamed.id,old.id);
+  assert.equal(renamed.title,'=架空の新名称');
+  before[1]=renamed.title;
+  before[4]=String(Number(before[4])+1);
+  assert.deepEqual(manual[1],before);
+  assert.equal(edit(old,{title:'古い画面'}).code,'STALE');
+  const refreshed = result(post(resume)).data;
+  assert.equal(refreshed.personalTitleEdit,true);
+  assert.deepEqual(refreshed.personal[0],renamed);
   now += idleTime - 1;
   const exchangeCount = exchanges;
   assert.equal(result(post(resume)).data.tasks[0].title, '架空 <script>');
@@ -294,8 +314,8 @@ test('Pages GAS authorizes one-time Google codes and expires, renews, and revoke
   assert.equal(sessions()[0].expiresAt, now + idleTime);
   now += idleTime;
   assert.equal(result(post(resume)).code, 'AUTH_REQUIRED');
-  assert.equal(reads, 7);
-  assert.equal(shoppingReads.length,7);
+  assert.equal(reads, 9);
+  assert.equal(shoppingReads.length,9);
 
   const signIn = () => {
     exchanged = false;
