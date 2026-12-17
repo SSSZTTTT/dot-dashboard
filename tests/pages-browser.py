@@ -723,6 +723,90 @@ def check_pin_sync(browser, address, source):
     print('PASS separate clients, local import, drag and buttons, rename, conflict, readback, failure')
 
 
+def check_lost_save(browser,address,source):
+    # Real form/iframe and nonce path, with a deliberately silent write response.
+    ctx=browser.new_context(viewport={'width':390,'height':844},is_mobile=True,has_touch=True)
+    ctx.route(address,lambda r:r.fulfill(content_type='text/html',body=source))
+    ctx.route(address+'config.js',lambda r:r.fulfill(content_type='application/javascript',
+              body='window.DOT_PAGES_CONFIG={endpoint:'+json.dumps(endpoint)+'};'))
+    page=ctx.new_page()
+    page.set_default_timeout(25000)
+    page.add_init_script("""if(window===top){
+      localStorage.setItem('dot-dashboard.session.v1',JSON.stringify(%s));
+
+    }""" % json.dumps(dict(endpoint=endpoint,token=test_token)))
+    initial=dict(id='sample-id',title='架空の元の名前',state='返信待ち',memo='架空のメモ',revision='7',
+                 previous='要対応',due='2033-04-15',progressAt='2033-04-01',checkOn='2033-04-12',
+                 key='d'*64,version='e'*64)
+    def rpc(route):
+        req=json.loads(parse_qs(route.request.post_data)['payload'][0])
+        assert req.get('token')==test_token
+        calls.append(req['action'])
+        if req['action']=='savePersonal':
+            assert calls.count('savePersonal')==1
+            if case=='stale':
+                reply={'ok':False,'code':'STALE'}
+            else:
+                if case!='unchanged':
+                    row.update(title=req['title'],revision='8',version='f'*64)
+                if case=='conflict': row['title']='架空の他の変更'
+                if case=='newer': row['revision']='9'
+                if case=='wrong-id': row['id']='other'
+                if case=='wrong-date': row['due']='2033-04-16'
+                if case!='server-error':
+                    route.fulfill(content_type='text/html',body='<!doctype html>')
+                    return
+                reply={'ok':False,'code':'READ_FAILED'}
+        else:
+            assert req['action']=='resume'
+            data=dict(fixture,personal=[row],personalSkipped=int(case=='partial' and len(calls)>1),
+                      personalSync=True,personalCheck=True,personalTitleEdit=True,
+                      pins=dict(keys=[initial['key']],version=1))
+            reply={'ok':True,'data':data}
+        payload={'type':'DOT_DASHBOARD_REPLY','nonce':req['nonce'],'result':reply}
+        route.fulfill(content_type='text/html',body='<script>top.postMessage('+json.dumps(payload)+
+                      ','+json.dumps(address.split('/',3)[0]+'//'+address.split('/')[2])+');</script>')
+    ctx.route(endpoint,rpc)
+    for case in ('saved','unchanged','conflict','newer','wrong-id','wrong-date','partial','stale','server-error','create'):
+        row=initial.copy()
+        calls=[]
+        page.goto(address)
+        page.locator('.manual h3').wait_for()
+        if case=='create':
+            page.locator('#addTask').tap()
+        else:
+            page.locator('.manual summary').tap()
+            page.locator('.manual').get_by_role('button',name='編集',exact=True).tap()
+        dialog=page.locator('#personal')
+        dialog.locator('input:not([type=date])').fill('新しい架空の名前')
+        if case not in ('stale','server-error'):
+            # Shorten only the simulated dropped POST. Keep real timeouts for delivered replies.
+            page.evaluate('''() => {
+              const delay=window.setTimeout;
+              window.setTimeout=(fn,ms,...args)=>{
+                if(ms!==20000) return delay(fn,ms,...args);
+                window.setTimeout=delay;
+                return delay(fn,1500,...args);
+              };
+            }''')
+        dialog.get_by_role('button',name='保存').tap()
+        if case in ('saved','server-error'):
+            dialog.wait_for(state='hidden')
+            assert page.locator('.manual h3').inner_text()=='新しい架空の名前'
+            assert page.locator('.manual .pin').get_attribute('aria-pressed')=='true'
+            assert not page.locator('#taskStatus').inner_text()
+        else:
+            dialog.locator('[role=status]').filter(has_text='更新').wait_for()
+            assert dialog.get_by_role('button',name='保存').is_disabled()
+            assert page.locator('.manual h3').inner_text()==initial['title']
+            dialog.get_by_role('button',name='キャンセル').tap()
+            assert page.locator('#addTask').is_disabled()
+        assert calls==['resume','savePersonal']+([] if case=='stale' else ['resume']), (case,calls)
+        assert '新しい架空の名前' not in page.evaluate('JSON.stringify(localStorage)')
+        print('Save recovery:',case)
+    ctx.close()
+
+
 def check_personal(browser,address,source):
     override = {}
     rows = []
@@ -987,6 +1071,7 @@ def check_personal(browser,address,source):
 with sync_playwright() as playwright:
     binary = r'C:\Program Files\Google\Chrome\Application\chrome.exe' if os.name == 'nt' else '/usr/bin/chromium'
     browser = playwright.chromium.launch(executable_path=binary)
+    check_lost_save(browser,origin+'/',(pages / 'index.html').read_text(encoding='utf8'))
     check_personal(browser,origin+'/',(pages / 'index.html').read_text(encoding='utf8'))
     check_read_sync(browser,origin+'/',(pages / 'index.html').read_text(encoding='utf8'))
     check_pin_sync(browser,origin+'/',(pages / 'index.html').read_text(encoding='utf8'))
