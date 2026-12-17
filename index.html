@@ -1404,13 +1404,33 @@ function setupHighlights(container, data, targets, recent) {
 const personal = document.getElementById('personal');
 const addTask = document.getElementById('addTask');
 const taskStatus = document.getElementById('taskStatus');
+// Only a fresh, authenticated snapshot of the next sheet revision can confirm a lost reply.
+function personalSaveCheck(before, sent, fresh) {
+  if (!before?.id || before.localOnly || fresh?.personalSync !== true ||
+      fresh.personalSkipped !== 0 || !Array.isArray(fresh.personal)) return 'unknown';
+  const rows = fresh.personal.filter(item=>item?.id === before.id);
+  if (rows.length !== 1 || !/^[1-9][0-9]{0,8}$/.test(before.revision)) return 'unknown';
+  const after = rows[0];
+  if (after.pending || after.localOnly || !before.version || !after.version || after.key !== before.key) return 'unknown';
+  if (after.version === before.version) return 'unknown';
+  if (after.revision !== String(Number(before.revision)+1)) return 'conflict';
+  const previous = before.state === '完了' ? before.previous : before.state;
+  const checkOn = sent.state === '返信待ち' ? sent.checkOn ?? before.checkOn :
+    sent.state === '完了' && previous === '返信待ち' ? before.checkOn : '';
+  const sameProgress = sent.state === before.state && sent.memo.trim() === before.memo;
+  return after.title === sent.title.trim() && after.state === sent.state && after.memo === sent.memo.trim() &&
+    after.due === sent.due && (after.checkOn ?? '') === (checkOn ?? '') &&
+    (sent.state !== '完了' || after.previous === previous) &&
+    (!sameProgress || after.progressAt === before.progressAt) ? 'confirmed' : 'conflict';
+}
+
 function personalView(data, redraw) {
   const sheetSync = data.personalSync === true;
   const notice = element('p');
   notice.setAttribute('role','status');
   const current = generation;
   let busy = false;
-  const readOnly = !!data.manualWarning;
+  let readOnly = !!data.manualWarning;
   taskStatus.textContent = data.manualWarning || '';
   addTask.hidden = !Array.isArray(data.personal);
   addTask.disabled = readOnly;
@@ -1433,26 +1453,60 @@ function personalView(data, redraw) {
     }
     disable(true);
     status.textContent = '保存中…';
+    const token = session;
+    const active = ()=>current === generation && token === session;
+    const sent = {id:row?.id || '',version:row?.version,title,state,memo,
+      ...(sheetSync ? {due} : {}),...(data.personalCheck ? {checkOn} : {})};
+    function block(message) {
+      readOnly = true;
+      status.textContent = taskStatus.textContent = message;
+    }
+    function signOut() {
+      forgetSession(token);
+      resetView();
+      void prepare();
+    }
+    let saved = false;
     try {
-      const reply = await request('savePersonal',{token:session,id:row?.id || '',version:row?.version,title,state,memo,...(sheetSync ? {due} : {}),...(data.personalCheck ? {checkOn} : {})});
-      if (current !== generation) return;
-      if (reply?.ok && Array.isArray(reply.personal)) {
-        personal.close();
-        taskStatus.textContent = '';
-        data.personal = reply.personal;
-        if (snapshot?.token === session) snapshot.manual = {personal:reply.personal,at:new Date().toISOString()};
-        redraw();
+      // Never retry a mutation. A timeout can occur after the sheet was updated.
+      const reply = await request('savePersonal',{token,...sent}).catch(()=>null);
+      if (!active()) return;
+      if (reply?.code === 'AUTH_REQUIRED') return signOut();
+      let rows = reply?.ok && Array.isArray(reply.personal) ? reply.personal : null;
+      if (!rows && ['TITLE_CONFLICT','STALE','LIMIT','INVALID'].includes(reply?.code)) {
+        if (reply.code === 'STALE') return block('ほかで変更されました。更新してから編集してください。');
+        status.textContent = reply.code === 'TITLE_CONFLICT' ? '以前の編集と管理シートのタイトルが異なります。シート側のタイトルを確認してください。' :
+          reply.code === 'LIMIT' ? '登録件数が上限に達しました。' : '入力内容を確認してください。';
         return;
       }
-      if (reply?.code === 'AUTH_REQUIRED') { forgetSession(session); resetView(); return prepare(); }
-      status.textContent = reply?.code === 'TITLE_CONFLICT' ? '以前の編集と管理シートのタイトルが異なります。シート側のタイトルを確認してください。' :
-        reply?.code === 'STALE' ? 'ほかで変更されました。更新してから編集してください。' :
-        reply?.code === 'LIMIT' ? '登録件数が上限に達しました。' : '保存できませんでした。更新して確認してください。';
+      if (!rows) {
+        status.textContent = '保存先を確認しています…';
+        const check = await request('resume',{token});
+        if (!active()) return;
+        if (check?.code === 'AUTH_REQUIRED') return signOut();
+        const outcome = check?.ok ? personalSaveCheck(row,sent,check.data) : 'unknown';
+        if (outcome === 'conflict') return block('別の変更が見つかりました。更新して内容を確認してください。');
+        if (outcome !== 'confirmed') return block('保存を確認できませんでした。再送せず、画面を更新して確認してください。');
+        rows = check.data.personal;
+      }
+      saved = true;
+      personal.close();
+      taskStatus.textContent = '';
+      data.personal = rows;
+      if (snapshot?.token === token) snapshot.manual = {personal:rows,at:new Date().toISOString()};
+      redraw();
     } catch (_) {
-      if (current === generation) status.textContent = '保存結果が不明です。再登録の前に更新してください。';
+      if (active()) block(saved ? '保存済みです。表示を更新してください。' :
+        '保存先を確認できませんでした。再送せず、画面を更新して確認してください。');
     } finally {
       busy = false;
-      if (current === generation) disable(false);
+      if (active()) {
+        disable(readOnly);
+        if (readOnly) {
+          const cancel = personal.querySelector('button[type="button"]:not(.clear-due)');
+          if (cancel) cancel.disabled = false;
+        }
+      }
     }
   }
   function edit(row) {
