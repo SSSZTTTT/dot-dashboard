@@ -224,7 +224,7 @@ function timestamp(value) {
   return time;
 }
 function progressView(record, summary, info) {
-  const {kind, stage, at, confirmed} = record;
+  const {kind, stage, confirmed} = record;
   const latest = confirmed[confirmed.length - 1];
   const delivery = kind === '配送';
   // A later check can leave the last confirmed milestone and its timestamp unchanged.
@@ -236,7 +236,6 @@ function progressView(record, summary, info) {
   const counted = !delivery && latest && Number.isInteger(latest.total) && latest.total > 0 &&
     Number.isInteger(latest.done) && latest.done >= 0 && latest.done <= latest.total;
   if (counted) line.append(element('span', latest.done + ' / ' + latest.total));
-  if (latest) line.append(timestamp(latest.at));
   summary.append(line);
   if (counted) {
     const meter = element('div');
@@ -254,7 +253,7 @@ function progressView(record, summary, info) {
   const outcome = latest && latest.stage === stage ? '段階を確認' : stage || '未確認';
   const result = element('strong', outcome);
   if (['取得失敗','要確認','要対応'].includes(stage)) result.className = 'warning';
-  check.append(element('span', '直近の確認'), result, timestamp(at));
+  check.append(element('span', '直近の確認'), result);
   summary.append(check);
   if (counted && !record.steps) {
     const path = element('ol');
@@ -268,7 +267,12 @@ function progressView(record, summary, info) {
   }
   const log = element('ol');
   log.className = 'log';
-  const entries = record.history || (latest?.stage === stage ? confirmed : [...confirmed, record]);
+  // A capped history can omit the last milestone after repeated checks.
+  const entries = [...(record.history || confirmed)];
+  for (const event of [latest,record]) {
+    if (event && !entries.some(e=>e.at===event.at && e.stage===event.stage)) entries.push(event);
+  }
+  entries.sort((a,b)=>Date.parse(a.at)-Date.parse(b.at));
   for (const event of entries) {
     const entry = element('li');
     entry.append(element('span', event.stage), timestamp(event.at));
@@ -289,12 +293,6 @@ function showCurrentBalance(balance, now) {
   const amount = element('strong', known ? yen(entry.total) : '今月は未確認');
   if (known && Number.isSafeInteger(entry.gross)) amount.setAttribute('aria-label', '差引後合計 ' + amount.textContent);
   balance.append(amount);
-  if (checked) {
-    const note = element('div', '最終確認 ');
-    note.className = 'verified';
-    note.append(timestamp(checked), ' JST');
-    balance.append(note);
-  }
   return Date.UTC(Number(month.slice(0,4)), Number(month.slice(5)), 1) - 9 * 3600000;
 }
 let expiryTimer;
@@ -344,7 +342,7 @@ function card(row) {
   const reviewRun = row.review && !(tracked && ['ok', 'unchanged'].includes(row.state));
   status.dataset.tone = row.state === 'failed' ? 'bad' : reviewRun ? 'warn' :
     row.state === 'not_run' ? 'idle' : 'good';
-  line.append(element('h3', row.title), status);
+  line.append(element('h3', row.title), status, icon('chev'));
   const info = element('div');
   info.className = 'info';
   summary.append(line);
@@ -355,17 +353,25 @@ function card(row) {
     summary.append(balance);
     monthlyCards.set(balance, row);
     info.append(monthlyPanel(row.monthly));
+    if (row.billingCheckedAt) {
+      const note = element('div', '最終確認 ');
+      note.className = 'verified';
+      note.append(timestamp(row.billingCheckedAt), ' JST');
+      info.append(note);
+    }
   }
   if (finished) {
     status.textContent = '完了';
     status.dataset.tone = 'done';
-    line.append(icon('chev'));
     summary.dataset.until = completedAt + completionWindow;
     const stamp = element('p');
     stamp.append(element('span', '完了確認'), timestamp(row.progress.completedAt));
     info.append(stamp);
-  } else {
-    summary.append(nextCheck(row, tracked));
+  } else if (row.waiting) {
+    const waiting = element('div');
+    waiting.className = 'next';
+    waiting.append(icon('mail'),'待機中（メール受信時）');
+    summary.append(waiting);
   }
   if (row.frequency) {
     const frequency = element('p');
@@ -591,21 +597,6 @@ function monthlyPanel(months) {
   return panel;
 }
 
-function nextCheck(row, tracked) {
-  const next = element('div');
-  next.className = 'next';
-  next.append(icon(row.waiting ? 'mail' : 'clock'));
-  if (row.waiting) next.append('待機中（メール受信時）');
-  else {
-    const label = tracked ? '次回確認' : '次回予定';
-    const value = row.nextAt ? timestamp(row.nextAt) : element('span', '不明');
-    value.setAttribute('aria-label', label + ' ' + (value.title || '不明'));
-    value.title = value.getAttribute('aria-label');
-    next.append(value);
-  }
-  next.append(icon('chev'));
-  return next;
-}
 function runTimeline(row, tracked, finished) {
   const timeline = element('ol');
   timeline.className = 'run';
@@ -614,7 +605,9 @@ function runTimeline(row, tracked, finished) {
   if (!finished) events.push([tracked ? '次回確認' : '次回予定', row.nextAt, row.waiting ? 'メール待機' : '不明']);
   for (const [label, value, fallback] of events) {
     const step = element('li', label);
-    step.append(value ? timestamp(value) : element('span', fallback));
+    const stamp = value ? timestamp(value) : element('span',fallback);
+    if (value) stamp.setAttribute('aria-label',label+' '+stamp.title);
+    step.append(stamp);
     timeline.append(step);
   }
   return timeline;

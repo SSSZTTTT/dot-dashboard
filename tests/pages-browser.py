@@ -95,8 +95,11 @@ def check_task_tools(browser,address,source):
         for index,label in enumerate(['作品甲','架空店']):
             slot=spend.nth(index)
             assert slot.locator('.balance strong').is_visible()
+            assert slot.locator('summary time').count()==0
             slot.locator('.balance strong').tap()
             assert label in slot.locator('.monthly').inner_text()
+            assert slot.locator('.run time').last.is_visible()
+            if index==0: assert slot.locator('.info .verified').is_visible()
             assert not spend.nth(1-index).locator('.monthly').is_visible()
             assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
             slot.locator('summary').tap()
@@ -399,7 +402,8 @@ def check_related(page):
     }""", fixture)
     front = card.locator('.balance')
     assert front.is_visible() and '今月（1月）' in front.inner_text()
-    assert '月途中' in front.inner_text() and '01/31 19:00 JST' in front.inner_text()
+    assert '月途中' in front.inner_text() and '最終確認' not in front.inner_text()
+    assert card.locator('.info .verified').is_hidden()
     assert front.locator('strong').inner_text() == '0円'
     assert shop.locator('.balance strong').inner_text() == '0円'
     shop.locator('summary').click()
@@ -411,6 +415,7 @@ def check_related(page):
     assert shop.locator('.balance strong').inner_text() == '0円'
     assert page.evaluate('document.documentElement.scrollWidth === innerWidth')
     card.locator('summary').click()
+    assert '01/31 19:00 JST' in card.locator('.info .verified').inner_text()
     card.get_by_role('button', name='前月').click()
     assert '3,000円' in amounts.inner_text()
     assert front.locator('strong').inner_text() == '0円'
@@ -1243,9 +1248,11 @@ with sync_playwright() as playwright:
                         assert unknown.locator('.stage strong').inner_text() == '未確認'
                         assert unknown.locator('.stage time').count() == 0
                         assert unknown.locator('.check strong').inner_text() == '更新なし'
-                        assert unknown.locator('.check time').inner_text() == '12/11 07:00'
-                        assert unknown.locator('.next').inner_text() == '不明'
-                        assert page.locator('summary .next .clock').count() == 4
+                        assert page.locator('summary time').count()==0
+                        unknown.tap()
+                        assert page.locator('.info:visible .log time').last.inner_text()=='12/11 07:00'
+                        assert '不明' in page.locator('.info:visible .run li').last.inner_text()
+                        unknown.tap()
                         assert page.locator('summary .meter progress').count() == 1
                         assert page.locator('summary').nth(2).locator('.stage,.meter').count() == 0
                         assert page.locator('summary').nth(3).locator('.stage,.meter').count() == 0
@@ -1255,9 +1262,9 @@ with sync_playwright() as playwright:
                         choose_filter(page,'progress')
                         shipment = page.locator('summary').first
                         assert shipment.locator('.stage strong').inner_text() == '国内配送'
-                        assert shipment.locator('.stage time').inner_text() == '12/10 10:00'
+                        assert shipment.locator('time').count()==0
                         assert shipment.locator('.check strong').inner_text() == '取得失敗'
-                        assert shipment.locator('.check time').inner_text() == '12/11 08:45'
+                        assert page.locator('.info').first.locator('.log time').all_text_contents()[-2:]==['12/10 10:00','12/11 08:45']
                         assert page.locator('.check strong').nth(1).inner_text() == '段階を確認'
                         assert page.locator('progress').count() == 1
                         assert page.locator('progress').get_attribute('value') == '3'
@@ -1273,9 +1280,11 @@ with sync_playwright() as playwright:
                         choose_filter(page,'review')
                         assert page.locator('h3').all_text_contents() == ['架空の要対応']
                         choose_filter(page,'upcoming')
-                        assert page.locator('.next').inner_text() == '12/15 18:00'
-                        assert '次回確認' in page.locator('.next time').get_attribute('aria-label')
-                        assert page.locator('.next time').inner_text() == '12/15 18:00'
+                        assert not page.locator('summary time').count()
+                        page.locator('summary').first.tap()
+                        stamp=page.locator('.run li').last.locator('time')
+                        assert '次回確認' in stamp.get_attribute('aria-label')
+                        assert stamp.inner_text() == '12/15 18:00'
                         page.locator('#refresh').tap()
                         page.locator('#dashboard').wait_for(state='visible')
                         assert page.locator('h3').all_text_contents() == ['架空の予定']
@@ -1304,11 +1313,11 @@ with sync_playwright() as playwright:
                                 row.nextAt = '2026-12-11T19:00:00+09:00';
                                 document.querySelector('#tasks ul').replaceChildren(card(row));
                             }""", [row, outcome])
-                            assert shipment.locator('.next').inner_text() == '12/11 19:00'
+                            assert page.locator('.info').first.locator('.run time').last.text_content() == '12/11 19:00'
                             assert shipment.locator('.stage strong').inner_text() == '国内配送'
-                            assert shipment.locator('.stage time').inner_text() == '12/10 10:00'
+                            assert shipment.locator('time').count()==0
                             assert shipment.locator('.check strong').inner_text() == outcome
-                            assert shipment.locator('.check time').inner_text() == '12/11 08:45'
+                            assert page.locator('.info').first.locator('.log time').all_text_contents()[-2:]==['12/10 10:00','12/11 08:45']
                             assert shipment.locator('.fill').evaluate('el => el.style.width') == '75%'
                             assert page.evaluate('document.documentElement.scrollWidth === innerWidth')
                         for kind, stage, expected in [('配送', '国際輸送', '40%'), ('配送', '配達完了', '100%'),
