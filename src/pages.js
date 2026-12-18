@@ -22,6 +22,7 @@ const login = document.getElementById('login');
 const clear = document.getElementById('clear');
 const refresh = document.getElementById('refresh');
 const filters = document.getElementById('filters');
+const filterSelect = document.getElementById('filterSelect');
 let filter = 'all';
 const endpoint = globalThis.DOT_PAGES_CONFIG?.endpoint;
 const storageKey = 'dot-dashboard.session.v1';
@@ -147,6 +148,8 @@ function resetView(refreshing = false) {
   clear.hidden = true;
   refresh.hidden = true;
   filters.replaceChildren();
+  filterSelect.replaceChildren();
+  filterSelect.onchange = null;
   document.getElementById('tasks').replaceChildren();
 }
 
@@ -829,7 +832,7 @@ function arrangePins(list) {
   const rank = new Map([...pins].map((key,i) => [key,i]));
   const priority = item => syncPins ? rank.get(item.cardKey) ?? Infinity : Number(!pins.has(item.cardKey));
   const fold = list.fold;
-  const sorted = [...list.children,...(fold?.grid.children || [])].sort((a,b) =>
+  const sorted = [...list.children,...(list.spending?.children || []),...(fold?.grid.children || [])].sort((a,b) =>
     priority(a) - priority(b) || a.baseIndex - b.baseIndex);
   sorted.forEach((item,i) => {
     const button = item.querySelector('.pin');
@@ -838,7 +841,8 @@ function arrangePins(list) {
       button.setAttribute('aria-pressed', String(pinned));
       button.title = pinned ? 'ピン留めを解除' : 'ピン留め';
     }
-    const dest = fold && item.routine && !pins.has(item.cardKey) ? fold.grid : list;
+    const dest = list.spending && item.spending ? list.spending :
+      fold && item.routine && !pins.has(item.cardKey) ? fold.grid : list;
     dest.append(item);
   });
   if (fold) {
@@ -1067,7 +1071,8 @@ function setupHighlights(container, data, targets, recent) {
       }
       if (section.isConnected) {
         section.remove();
-        filters.querySelector('[aria-pressed="true"]')?.focus({preventScroll:true});
+        const control = filterSelect.offsetWidth ? filterSelect : filters.querySelector('[aria-pressed="true"]');
+        control?.focus({preventScroll:true});
       }
     });
     actions.append(status,mark);
@@ -1432,8 +1437,11 @@ function showDashboard(input) {
       ['waiting', '待機中', data.tasks.filter(row => row.waiting)]
     ];
     filters.replaceChildren();
+    filterSelect.replaceChildren();
+    filterSelect.onchange = ()=>select(filterSelect.value,groups[filterSelect.selectedIndex][2]);
     function select(key, rows) {
       filter = key;
+      filterSelect.value = key;
       for (const button of filters.children) button.setAttribute('aria-pressed', String(button.dataset.key === key));
       const list = element('ul');
       const own = matching(key);
@@ -1448,9 +1456,18 @@ function showDashboard(input) {
         section.append(toggle,grid);
         list.fold = {section,toggle,grid};
       }
+      // Reuse each monthly card, including its open details, pin and highlight target.
+      let spending;
+      if (key === 'all' && rows.some(row=>Array.isArray(row.monthly))) {
+        spending = element('section');
+        spending.id = 'spending';
+        list.spending = element('ul');
+        spending.append(element('h2','今月の支出'),list.spending);
+      }
       const targets = new Map();
       for (const row of orderedCards(rows)) {
         const item = card(row);
+        item.spending = Array.isArray(row.monthly);
         item.routine = row.recurring && !row.review && row.state !== 'failed' && !row.progress?.visible &&
           !row.monthly && !row.memos?.length && !Number.isSafeInteger(row.order);
         targets.set(row,item);
@@ -1462,7 +1479,8 @@ function showDashboard(input) {
       empty.className = 'empty';
       const container = document.getElementById('tasks');
       cardSizes?.disconnect();
-      container.replaceChildren(list.children.length || list.fold ? list : empty);
+      container.replaceChildren(list.children.length || list.fold || spending ? list : empty);
+      if (spending) container.prepend(spending);
       if (list.fold) container.append(list.fold.section);
       if (key === 'all' && data.memos?.length) {
         const section = element('section');
@@ -1497,6 +1515,7 @@ function showDashboard(input) {
       }
       expireBars();
       if (cardSizes) for (const grid of container.querySelectorAll('ul')) {
+        if (grid === list.spending) continue;
         grid.classList.add('packed');
         for (const slot of grid.children) {
           cardSizes.observe(slot);
@@ -1507,6 +1526,7 @@ function showDashboard(input) {
     for (const [key, label, rows] of groups) {
       const button = element('button', label + ' ');
       const count = rows.length + matching(key).length;
+      filterSelect.add(new Option(label+' '+count+'件',key));
       button.append(element('b', count));
       button.setAttribute('aria-label', label + ' ' + count);
       button.dataset.key = key;

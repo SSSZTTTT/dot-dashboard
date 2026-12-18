@@ -27,6 +27,90 @@ fixture = {
                             'at': '2026-12-11T07:00:00+09:00', 'confirmed': []}}]
 }
 
+def choose_filter(page,key):
+    picker=page.locator('#filterSelect')
+    if picker.is_visible():
+        picker.select_option(key)
+    else:
+        page.locator(f'#filters [data-key="{key}"]').click()
+    assert picker.input_value()==key
+    assert page.locator('#filters [aria-pressed=true]').get_attribute('data-key')==key
+
+
+def check_task_tools(browser,address,source):
+    ctx=browser.new_context(viewport={'width':390,'height':844},is_mobile=True,has_touch=True)
+    ctx.route(address,lambda r:r.fulfill(content_type='text/html',body=source))
+    ctx.route(address+'config.js',lambda r:r.fulfill(content_type='application/javascript',body=''))
+    page=ctx.new_page()
+    page.goto(address)
+    page.evaluate('data=>showDashboard({...data,personal:[],personalSync:true})',fixture)
+    expected={'all':5,'review':1,'progress':3,'upcoming':1,'waiting':1}
+    for width in (320,375,390,779,780,1280):
+        page.set_viewport_size({'width':width,'height':844})
+        picker=page.get_by_role('combobox',name='タスクの絞り込み')
+        add=page.locator('#addTask')
+        assert picker.is_visible()==(width<780)
+        assert page.locator('#filters').is_visible()==(width>=780)
+        assert page.locator('#filterSelect option').all_text_contents()==['すべて 5件','要確認 1件','進捗 3件','次回予定 1件','待機中 1件']
+        for key,count in expected.items():
+            choose_filter(page,key)
+            assert page.locator('#tasks > ul > li').count()==count
+            assert page.evaluate("""() => {
+              const controls=[...document.querySelectorAll('#filters button,#filterSelect,#addTask')].filter(x=>x.offsetWidth);
+              const bounds=controls.map(x=>x.getBoundingClientRect());
+              const canvas=document.createElement('canvas').getContext('2d');
+              return document.documentElement.scrollWidth<=innerWidth && controls.every((el,i)=>{
+                const r=bounds[i], style=getComputedStyle(el);
+                canvas.font=style.fontSize+' '+style.fontFamily;
+                const label=el.selectedOptions?.[0]?.text || el.textContent;
+                const space=el.clientWidth-parseFloat(style.paddingLeft)-parseFloat(style.paddingRight);
+                return r.height>=44 && Math.abs(r.top-bounds[0].top)<2 && r.right<=innerWidth &&
+                  (!i || bounds[i-1].right<=r.left) && canvas.measureText(label).width<=space+1;
+              });
+            }"""),(width,key)
+        add.tap()
+        assert page.locator('#personal').is_visible()
+        page.get_by_role('button',name='キャンセル').tap()
+        assert page.locator('#filterSelect').input_value()=='waiting'
+        print('PASS task controls',width)
+    choose_filter(page,'all')
+    page.evaluate("""data=>{
+        const month=new Date(Date.now()+32400000).toISOString().slice(0,7);
+        const games={title:'ゲーム課金の月次集計',key:'a'.repeat(64),label:'正常',state:'ok',nextAt:data.fetchedAt,
+          monthly:[{month,total:2400,interim:true,games:[{name:'作品甲',total:2400}]}],
+          billingCheckedAt:month+'-01T14:00:00+09:00'};
+        const shop={title:'通販集計',key:'b'.repeat(64),label:'正常',state:'ok',nextAt:data.fetchedAt,
+          monthly:[{month,total:12000,interim:true,gross:12000,points:0,vouchers:0,refunds:0,
+            sites:[{name:'架空店',total:12000}]}]};
+        showDashboard({...data,personal:[],personalSync:true,tasks:[...data.tasks,games,shop]});
+    }""",fixture)
+    group=page.locator('#spending')
+    spend=group.locator('li:has(>details)')
+    for width in (320,375,390,1280):
+        page.set_viewport_size({'width':width,'height':844})
+        assert group.locator('h2').inner_text()=='今月の支出'
+        assert group.locator('.balance strong').all_text_contents()==['2,400円','12,000円']
+        assert spend.count()==2 and page.locator('#tasks > ul .balance').count()==0
+        assert group.bounding_box()['y'] < page.locator('#tasks > ul').bounding_box()['y']
+        for index,label in enumerate(['作品甲','架空店']):
+            slot=spend.nth(index)
+            assert slot.locator('.balance strong').is_visible()
+            slot.locator('.balance strong').tap()
+            assert label in slot.locator('.monthly').inner_text()
+            assert not spend.nth(1-index).locator('.monthly').is_visible()
+            assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
+            slot.locator('summary').tap()
+        spend.last.locator('.pin').tap()
+        assert spend.first.locator('h3').inner_text()=='通販集計'
+        spend.first.locator('.pin').tap()
+        assert spend.first.locator('h3').inner_text()=='ゲーム課金の月次集計'
+        choose_filter(page,'upcoming')
+        assert group.count()==0 and page.locator('#tasks > ul .balance').count()==2
+        choose_filter(page,'all')
+        print('PASS spending cards',width)
+    ctx.close()
+
+
 def check_pins(page):
     render = """data => {
         data.tasks.forEach((row,i) => {row.key=String(i+1).repeat(64); row.order=i});
@@ -45,7 +129,7 @@ def check_pins(page):
     pins.nth(2).click()
     assert slots.first.locator('details[open]').count() == 1
     assert slots.locator('h3').all_text_contents() == [fixture['tasks'][i]['title'] for i in [1,4,0,2,3]]
-    page.locator('#filters [data-key="review"]').click()
+    choose_filter(page,'review')
     assert slots.count() == 1 and pins.first.get_attribute('aria-pressed') == 'false'
     page.reload()
     assert pins.count() == 0
@@ -71,7 +155,7 @@ def check_memos(page):
     assert page.locator('#memos').is_visible()
     assert page.locator('#memos a').count() == 0
     assert page.locator('#tasks h3').all_text_contents() == [t['title'] for t in fixture['tasks']]
-    assert page.get_by_role('button', name='すべて 5').count() == 1
+    assert page.locator('#filterSelect option[value=all]').inner_text()=='すべて 5件'
     target = page.locator('#tasks > ul > li').nth(2)
     assert target.locator('summary .memo-line time').inner_text() == '02/29 23:59まで'
     assert target.locator('.memo').is_hidden()
@@ -200,7 +284,9 @@ def check_related(page):
     }""", fixture)
     cards = page.locator('#tasks > ul > li')
     assert cards.first.locator('.related,.monthly').count() == 0
-    card = cards.nth(1)
+    spending = page.locator('#spending > ul > li')
+    assert spending.count()==3 and not cards.locator('.balance').count()
+    card = spending.first
     assert cards.first.locator('.balance').count() == 0
     assert card.locator('.balance strong').inner_text() == '今月は未確認'
     assert '今月（3月）' in card.locator('.balance').inner_text()
@@ -246,7 +332,7 @@ def check_related(page):
     card.locator('.month-picker button').click()
     assert year.is_hidden()
     assert amounts.locator('strong').inner_text() == '1,200円'
-    shop = cards.nth(2)
+    shop = spending.nth(1)
     current = shop.locator('.balance').inner_text()
     assert '今月（3月）' in current
     assert shop.locator('.balance strong').inner_text() == '1,600円'
@@ -288,7 +374,7 @@ def check_related(page):
     assert shop.get_by_role('button', name='前月').is_disabled()
     assert shop.locator('.balance').inner_text() == current
     assert toggle.inner_text() == '2027年1月'
-    empty = cards.nth(3)
+    empty = spending.nth(2)
     empty.locator('summary').click()
     assert empty.locator('.month-nav button:disabled').count() == 2
     assert '未集計' in empty.locator('.amounts').inner_text()
@@ -413,7 +499,7 @@ def check_card_grid(page):
         tasks[0] = shipment;
         tasks[0].title = 'サンプル便の配送確認';
         tasks[6] = data.tasks[1];
-        tasks[1].monthly = [{month:'2027-01',total:0},{month:'2026-12',total:50}];
+        tasks.push({...normal,monthly:[{month:'2027-01',total:0},{month:'2026-12',total:50}]});
         tasks[9].title = '複数行に折り返すタスク名の表示確認用サンプル';
         showDashboard({...data, tasks});
     }""", fixture)
@@ -476,7 +562,9 @@ def check_card_grid(page):
         for index in (0, 1, below):
             rows.nth(index).locator('summary').click()
         check_positions(rects, {0, 1, below})
-        rows.nth(1).get_by_role('button', name='年月を選択').click()
+        page.locator('#spending summary').click()
+        page.locator('#spending').get_by_role('button', name='年月を選択').click()
+        page.locator('#spending summary').click()
         check_positions(rects, {0, 1, below})
         rows.first.locator('summary').click()
         check_positions(rects, {1, below})
@@ -872,7 +960,7 @@ def check_personal(browser,address,source):
         assert not page.locator('.routine > ul > li').is_visible()
         page.locator('.routine>summary').click()
         assert page.locator('.routine > ul > li').is_visible()
-        assert page.locator('#tasks > ul .balance').is_visible()
+        assert page.locator('#spending .balance').is_visible()
         page.get_by_text('完了済み（0）',exact=True).click()
         assert page.locator('.completed .empty').is_visible()
     def btn(page,label):
@@ -1071,6 +1159,7 @@ def check_personal(browser,address,source):
 with sync_playwright() as playwright:
     binary = r'C:\Program Files\Google\Chrome\Application\chrome.exe' if os.name == 'nt' else '/usr/bin/chromium'
     browser = playwright.chromium.launch(executable_path=binary)
+    check_task_tools(browser,origin+'/',(pages / 'index.html').read_text(encoding='utf8'))
     check_lost_save(browser,origin+'/',(pages / 'index.html').read_text(encoding='utf8'))
     check_personal(browser,origin+'/',(pages / 'index.html').read_text(encoding='utf8'))
     check_read_sync(browser,origin+'/',(pages / 'index.html').read_text(encoding='utf8'))
@@ -1163,7 +1252,7 @@ with sync_playwright() as playwright:
                         assert page.locator('#tasks img').count() == 0
                         assert 'シート最終反映' in page.locator('#message').inner_text()
                         assert '画面取得' in page.locator('#message').inner_text()
-                        page.get_by_role('button', name='進捗 3').tap()
+                        choose_filter(page,'progress')
                         shipment = page.locator('summary').first
                         assert shipment.locator('.stage strong').inner_text() == '国内配送'
                         assert shipment.locator('.stage time').inner_text() == '12/10 10:00'
@@ -1179,11 +1268,11 @@ with sync_playwright() as playwright:
                         assert page.locator('.log').first.locator('li span').all_text_contents() == ['発送済み','国内配送','取得失敗']
                         assert page.locator('.run').first.locator('li').count() == 3
                         assert page.evaluate('document.documentElement.scrollWidth === innerWidth')
-                        page.get_by_role('button', name='待機中 1').tap()
+                        choose_filter(page,'waiting')
                         assert '待機中（メール受信時）' in page.locator('#tasks').inner_text()
-                        page.get_by_role('button', name='要確認 1').tap()
+                        choose_filter(page,'review')
                         assert page.locator('h3').all_text_contents() == ['架空の要対応']
-                        page.get_by_role('button', name='次回予定 1').tap()
+                        choose_filter(page,'upcoming')
                         assert page.locator('.next').inner_text() == '12/15 18:00'
                         assert '次回確認' in page.locator('.next time').get_attribute('aria-label')
                         assert page.locator('.next time').inner_text() == '12/15 18:00'
@@ -1270,7 +1359,7 @@ with sync_playwright() as playwright:
                         }""", fixture)
                         for key, indices in [('all',[3,1,4,0,2]), ('review',[0]), ('progress',[4,1,0]),
                                              ('upcoming',[3,4,1]), ('waiting',[0]), ('all',[3,1,4,0,2])]:
-                            page.locator(f'#filters [data-key="{key}"]').tap()
+                            choose_filter(page,key)
                             assert page.locator('h3').all_text_contents() == [fixture['tasks'][i]['title'] for i in indices]
                             assert page.evaluate('document.documentElement.scrollWidth === innerWidth')
                         assert page.locator('.state').nth(3).inner_text() == '実行 · 一部未確認'
@@ -1312,9 +1401,9 @@ with sync_playwright() as playwright:
                             assert row.locator('.log li span').all_text_contents() == ['配達完了']
                         assert archive.locator('.log').last.is_visible()
                         page.evaluate("window.testNow += 1000; document.dispatchEvent(new Event('visibilitychange'))")
-                        page.locator('#filters [data-key="progress"]').tap()
+                        choose_filter(page,'progress')
                         assert archive.count() == 0
-                        page.locator('#filters [data-key="all"]').tap()
+                        choose_filter(page,'all')
                         assert archive.locator('h3').last.text_content() == '架空の終了便'
                         assert archive.locator('.meter').count() == 0
                         assert page.locator('#tasks > ul > li').count() == len(fixture['tasks']) - 1
