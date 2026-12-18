@@ -89,6 +89,9 @@ def check_task_tools(browser,address,source):
     for width in (320,375,390,1280):
         page.set_viewport_size({'width':width,'height':844})
         assert group.locator('h2').inner_text()=='今月の支出'
+        assert not group.locator('.state:visible').count()
+        assert not page.locator('#tasks .state:visible').filter(has_text='正常').count()
+        assert page.locator('#tasks .state:visible').filter(has_text='一部未確認').count()
         assert group.locator('h3').all_text_contents()==['課金','通販']
         assert page.locator('#message').is_hidden() and not page.locator('#message').text_content()
         assert group.locator('.balance strong').all_text_contents()==['2,400円','12,000円']
@@ -123,7 +126,10 @@ def check_task_tools(browser,address,source):
     assert group.locator('.balance strong').all_text_contents()==['今月は未確認']*2
     page.evaluate("data=>showDashboard({...data,tasks:[{...data.tasks[3],state:'failed',label:'取得失敗',monthly:[]}]})",fixture)
     assert group.locator('.month-state').inner_text()=='未確認'
-    assert '取得失敗' in group.inner_text() and '正常' not in group.inner_text()
+    for width in (320,375,390,1280):
+        page.set_viewport_size({'width':width,'height':844})
+        assert '取得失敗' in group.inner_text() and '正常' not in group.inner_text()
+        assert group.locator('.month-state').is_visible()
     page.evaluate('data=>showDashboard({...data,tasks:null})',fixture)
     assert '取得できません' in page.locator('#regularStatus').inner_text()
     assert page.locator('#refresh').is_visible()
@@ -353,7 +359,7 @@ def check_related(page):
     assert year.is_hidden()
     assert amounts.locator('strong').inner_text() == '1,200円'
     shop = spending.nth(1)
-    assert shop.locator('.month-state').inner_text() == '正常'
+    assert shop.locator('.month-state').is_hidden()
     assert '一部未確認' not in shop.locator('summary').inner_text()
     assert spending.nth(2).locator('.month-state').inner_text() == '未確認'
     current = shop.locator('.balance').inner_text()
@@ -379,7 +385,7 @@ def check_related(page):
     shop.get_by_role('button', name='前月').click()
     assert '確認できた分' in totals.inner_text() and '月途中' not in totals.inner_text()
     assert totals.locator('.estimate').is_visible() and '一部未確認' in totals.inner_text()
-    assert shop.locator('.month-state').inner_text() == '正常'
+    assert shop.locator('.month-state').is_hidden()
     assert shop.locator('.sites b').count() == 0
     assert shop.locator('.balance').inner_text() == current
     shop.locator('summary').click()
@@ -1264,7 +1270,7 @@ with sync_playwright() as playwright:
                         assert page.locator('#dashboard').is_hidden()
                     else:
                         page.locator('#dashboard').wait_for(state='visible')
-                        assert page.locator('.state').all_text_contents() == ['実行 · 一部未確認', '実行 · 正常', '正常', '正常', '実行 · 正常']
+                        assert page.locator('.state:visible').all_text_contents() == ['実行 · 一部未確認']
                         assert page.locator('details[open]').count() == 0
                         assert page.locator('summary .meter:visible').count() == 3
                         assert page.locator('summary .milestones .current').inner_text() == '配達'

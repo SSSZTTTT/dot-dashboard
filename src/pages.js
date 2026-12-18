@@ -300,8 +300,9 @@ function showCurrentBalance(balance, now) {
   const status = balance.parentElement?.querySelector('.month-state');
   if (status) {
     const reliable = known && !entry.reported;
-    status.textContent = !reliable ? '未確認' : entry.partial ? '一部未確認' : '正常';
-    status.dataset.tone = !reliable || entry.partial ? 'warn' : 'good';
+    status.hidden = reliable && !entry.partial;
+    status.textContent = !reliable ? '未確認' : entry.partial ? '一部未確認' : '';
+    status.dataset.tone = 'warn';
   }
   balance.replaceChildren(element('span', '今月（' + Number(month.slice(5)) + '月）'));
   if (known) balance.append(element('small', entry.reported ? '当時の報告額' : '月途中'));
@@ -358,6 +359,7 @@ function card(row, heading = row.title, spending = false) {
   const reviewRun = row.review && !(tracked && ['ok', 'unchanged'].includes(row.state));
   status.dataset.tone = row.state === 'failed' ? 'bad' : reviewRun ? 'warn' :
     row.state === 'not_run' ? 'idle' : 'good';
+  status.hidden = !finished && !row.cancelled && row.state === 'ok' && ['正常','成功'].includes(row.label);
   line.append(element('h3', heading), status, icon('chev'));
   const info = element('div');
   info.className = 'info';
