@@ -737,6 +737,25 @@ test('Monthly deductions use verified aggregates only and preserve reports on er
   assert.deepEqual(read()[0],{month:'2027-01',total:333,partial:true});
 });
 
+test('Shopping estimates preserve known states and never broaden the allowlist', () => {
+  const ctx = vm.createContext({});
+  vm.runInContext(readFileSync(new URL('../gas-pages/Read.gs',import.meta.url),'utf8'),ctx);
+  const amounts = [totalsHeader,['2031-04',500,10,0,0,490],['2031-03',0,0,0,0,0]];
+  const read = state=>ctx.shoppingMonths_(amounts,[reportHeader,['',state],['','確定']],'2031-05');
+  for (const state of ['確定','メール確認分','確認できた分','月途中','月途中の確認分']) {
+    const plain = read(state).get('2031-04');
+    const tagged = read(state+'（概算を含む）');
+    assert.deepEqual({...tagged.get('2031-04')},{...plain,estimated:true});
+    assert.equal(plain.total,490);
+    assert.equal(plain.estimated,undefined);
+    assert.equal(tagged.get('2031-03').estimated,undefined);
+  }
+  for (const state of ['未確認（概算を含む）','（概算を含む）','確定（概算を含む）追記','確定（概算を含む）（概算を含む）',null])
+    assert.equal(read(state).has('2031-04'),false);
+  amounts[1][5]=999;
+  assert.equal(read('確定（概算を含む）').has('2031-04'),false);
+});
+
 test('Card ranks ignore ambiguous and invalid rows and preserve ties', () => {
   const ctx = vm.createContext({});
   vm.runInContext(readFileSync(new URL('../gas-pages/Read.gs', import.meta.url), 'utf8'), ctx);

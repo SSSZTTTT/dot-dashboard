@@ -466,11 +466,15 @@ function shoppingMonths_(amounts, reports, current) {
       continue;
     }
     seen.add(month);
-    const [reported, state] = reports[i] || [];
+    const [reported, rawState] = reports[i] || [];
+    const suffix = '（概算を含む）';
+    const estimated = typeof rawState === 'string' && rawState.endsWith(suffix);
+    const state = estimated ? rawState.slice(0,-suffix.length) : rawState;
     if (!['確定','メール確認分','確認できた分','月途中','月途中の確認分'].includes(state)) continue;
     const entry = {month};
+    if (estimated) entry.estimated = true;
     if (month === current || state.startsWith('月途中')) entry.interim = true;
-    else if (state === '確認できた分') entry.partial = true;
+    if (state === '確認できた分') entry.partial = true;
     if (month >= '2025-01' && [gross, points, vouchers, refunds, total].every(Number.isSafeInteger) &&
         [points, vouchers, refunds].every(value => value >= 0) && gross - points - vouchers - refunds === total) {
       months.set(month, {...entry, gross, points, vouchers, refunds, total});

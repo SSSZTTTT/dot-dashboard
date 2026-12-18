@@ -119,8 +119,11 @@ def check_task_tools(browser,address,source):
         showDashboard({...data,tasks:[bill,shop]});
     }''',fixture)
     assert group.locator('h3').all_text_contents()==['課金','通販']
-    assert group.locator('.state').last.inner_text()=='一部未確認'
+    assert group.locator('.month-state').inner_text()=='未確認'
     assert group.locator('.balance strong').all_text_contents()==['今月は未確認']*2
+    page.evaluate("data=>showDashboard({...data,tasks:[{...data.tasks[3],state:'failed',label:'取得失敗',monthly:[]}]})",fixture)
+    assert group.locator('.month-state').inner_text()=='未確認'
+    assert '取得失敗' in group.inner_text() and '正常' not in group.inner_text()
     page.evaluate('data=>showDashboard({...data,tasks:null})',fixture)
     assert '取得できません' in page.locator('#regularStatus').inner_text()
     assert page.locator('#refresh').is_visible()
@@ -290,10 +293,11 @@ def check_related(page):
         task.monthly = [{month:'2027-02'},{month:'2027-01',total:1200,google:600,apple:600,
             games:[{name:'作品甲',total:700},{name:'作品乙',total:500}]},
             {month:'2026-12',total:3000,google:2000,apple:1000},{month:'2026-11'}];
+        Object.assign(data.tasks[2],{label:'一部未確認',state:'unverified',review:true});
         data.tasks[2].monthly = [
-            {month:'2027-03',gross:2200,points:300,vouchers:100,refunds:200,total:1600,interim:true,
+            {month:'2027-03',gross:2200,points:300,vouchers:100,refunds:200,total:1600,interim:true,estimated:true,
               sites:[{name:'架空ショップA',total:1100},{name:'架空ショップB',total:500}]},
-            {month:'2027-02',gross:1350,points:50,vouchers:0,refunds:0,total:1300,partial:true},
+            {month:'2027-02',gross:1350,points:50,vouchers:0,refunds:0,total:1300,partial:true,estimated:true},
             {month:'2027-01',total:0},{month:'2026-11',total:450,partial:true}];
         data.tasks[3].monthly = [{month:'2027-01'}];
         showDashboard(data);
@@ -349,8 +353,12 @@ def check_related(page):
     assert year.is_hidden()
     assert amounts.locator('strong').inner_text() == '1,200円'
     shop = spending.nth(1)
+    assert shop.locator('.month-state').inner_text() == '正常'
+    assert '一部未確認' not in shop.locator('summary').inner_text()
+    assert spending.nth(2).locator('.month-state').inner_text() == '未確認'
     current = shop.locator('.balance').inner_text()
-    assert '今月（3月）' in current
+    assert '今月（3月）' in current and '概算を含む' in current
+    assert not card.locator('.estimate').count()
     assert shop.locator('.balance strong').inner_text() == '1,600円'
     assert '月途中' in shop.locator('.balance').inner_text()
     assert shop.locator('.sites').is_hidden()
@@ -359,6 +367,7 @@ def check_related(page):
     totals = shop.locator('.amounts')
     assert shop.locator('.sites').is_visible() and totals.is_hidden()
     assert shop.locator('.sites strong').inner_text() == '1,600円'
+    assert shop.locator('.sites .estimate').is_visible()
     assert shop.locator('.sites span').all_text_contents() == ['架空ショップA','架空ショップB']
     assert shop.locator('.sites b').all_text_contents() == ['1,100円','500円']
     shop.get_by_role('button', name='差引の内訳').click()
@@ -369,6 +378,8 @@ def check_related(page):
     assert page.evaluate('document.documentElement.scrollWidth === innerWidth')
     shop.get_by_role('button', name='前月').click()
     assert '確認できた分' in totals.inner_text() and '月途中' not in totals.inner_text()
+    assert totals.locator('.estimate').is_visible() and '一部未確認' in totals.inner_text()
+    assert shop.locator('.month-state').inner_text() == '正常'
     assert shop.locator('.sites b').count() == 0
     assert shop.locator('.balance').inner_text() == current
     shop.locator('summary').click()
@@ -379,13 +390,17 @@ def check_related(page):
     shop.get_by_role('button', name='前月').click()
     assert '差引前合計' not in totals.inner_text()
     assert shop.locator('.amounts strong').inner_text() == '0円'
+    assert '一部未確認' not in totals.inner_text()
+    assert not shop.locator('.monthly .estimate').count()
     assert shop.locator('.balance').inner_text() == current
     assert shop.locator('.amounts b').count() == 0
     shop.get_by_role('button', name='前月').click()
     assert '未集計' in shop.locator('.amounts').inner_text()
+    assert not shop.locator('.monthly .estimate').count()
     assert shop.get_by_role('button', name='年月を選択').inner_text() == '2026年12月'
     shop.get_by_role('button', name='前月').click()
     assert '確認できた分' in shop.locator('.amounts').inner_text()
+    assert '一部未確認' in totals.inner_text() and '概算' not in totals.inner_text()
     assert shop.locator('.amounts strong').inner_text() == '450円'
     assert shop.get_by_role('button', name='前月').is_disabled()
     assert shop.locator('.balance').inner_text() == current

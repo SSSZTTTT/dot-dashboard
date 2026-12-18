@@ -282,16 +282,32 @@ function progressView(record, summary, info) {
 }
 const completionWindow = 72 * 60 * 60 * 1000;
 const monthlyCards = new WeakMap();
+function monthBadges(target, entry, showPartial = true) {
+  if (!Number.isSafeInteger(entry?.total)) return;
+  if (showPartial && entry.partial) target.append(element('small','一部未確認'));
+  if (entry.estimated === true) {
+    const badge = element('small','概算を含む');
+    badge.className = 'estimate';
+    target.append(badge);
+  }
+}
 function showCurrentBalance(balance, now) {
   const row = monthlyCards.get(balance);
   const month = new Date(now + 9 * 3600000).toISOString().slice(0, 7);
   const entry = row.monthly.find(m => m.month === month && m.interim);
   const checked = row.billingCheckedAt;
   const known = (checked === undefined || checked.startsWith(month)) && Number.isSafeInteger(entry?.total);
+  const status = balance.parentElement?.querySelector('.month-state');
+  if (status) {
+    const reliable = known && !entry.reported;
+    status.textContent = !reliable ? '未確認' : entry.partial ? '一部未確認' : '正常';
+    status.dataset.tone = !reliable || entry.partial ? 'warn' : 'good';
+  }
   balance.replaceChildren(element('span', '今月（' + Number(month.slice(5)) + '月）'));
   if (known) balance.append(element('small', entry.reported ? '当時の報告額' : '月途中'));
   const amount = element('strong', known ? yen(entry.total) : '今月は未確認');
   if (known && Number.isSafeInteger(entry.gross)) amount.setAttribute('aria-label', '差引後合計 ' + amount.textContent);
+  if (known) monthBadges(balance,entry,false);
   balance.append(amount);
   return Date.UTC(Number(month.slice(0,4)), Number(month.slice(5)), 1) - 9 * 3600000;
 }
@@ -328,7 +344,7 @@ function expireBars() {
 document.addEventListener('visibilitychange', expireBars);
 window.addEventListener('pageshow', expireBars);
 
-function card(row, heading = row.title) {
+function card(row, heading = row.title, spending = false) {
   const item = element('li');
   const details = element('details');
   const summary = element('summary');
@@ -350,6 +366,13 @@ function card(row, heading = row.title) {
     const balance = element('div');
     balance.className = 'balance';
     summary.classList.add('has-balance');
+    if (spending && !('billingCheckedAt' in row) && !finished && !row.cancelled) {
+      if (row.state === 'failed') {
+        const failure = status.cloneNode(true);
+        summary.append(failure);
+      }
+      status.classList.add('month-state');
+    }
     summary.append(balance);
     monthlyCards.set(balance, row);
     info.append(monthlyPanel(row.monthly));
@@ -543,6 +566,7 @@ function monthlyPanel(months) {
         const total = element('div');
         const label = entry.interim ? '月途中' : entry.partial ? '確認できた分' : '';
         total.append(element('div', '差引後合計' + (label ? '（' + label + '）' : '')), element('strong', yen(entry.total)));
+        monthBadges(total.firstChild,entry);
         sites.append(total, element('h4', 'サイト別合計'));
         for (const site of entry.sites) {
           const item = element('div');
@@ -560,13 +584,15 @@ function monthlyPanel(months) {
         line(name, (amount > 0 ? '−' : '') + yen(amount));
       }
       const net = line('差引後合計', yen(entry.total), 'strong');
+      monthBadges(net.firstChild,entry);
       if (entry.interim || entry.partial) {
         net.firstChild.append(element('small', entry.interim ? '月途中' : '確認できた分'));
       }
       return;
     }
     const label = entry.interim ? '月途中' : entry.partial ? '確認できた分' : entry.reported ? '当時の報告額' : '合計';
-    line(label, yen(entry.total), 'strong');
+    const total = line(label, yen(entry.total), 'strong');
+    monthBadges(total.firstChild,entry);
     if (entry.partial) output.firstChild.className = 'partial';
     for (const game of entry.games || []) line(game.name, yen(game.total));
     if (Number.isSafeInteger(entry.google) && Number.isSafeInteger(entry.apple)) {
@@ -1462,7 +1488,7 @@ function showDashboard(input) {
         // Billing includes billingCheckedAt even when the check date is unavailable.
         const expense = spending && Array.isArray(row.monthly);
         const heading = expense ? ('billingCheckedAt' in row ? '課金' : '通販') : row.title;
-        const item = card(row,heading);
+        const item = card(row,heading,expense);
         item.spending = expense;
         item.routine = row.recurring && !row.review && row.state !== 'failed' && !row.progress?.visible &&
           !row.monthly && !row.memos?.length && !Number.isSafeInteger(row.order);
