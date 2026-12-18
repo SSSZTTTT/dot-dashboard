@@ -328,7 +328,7 @@ function expireBars() {
 document.addEventListener('visibilitychange', expireBars);
 window.addEventListener('pageshow', expireBars);
 
-function card(row) {
+function card(row, heading = row.title) {
   const item = element('li');
   const details = element('details');
   const summary = element('summary');
@@ -342,7 +342,7 @@ function card(row) {
   const reviewRun = row.review && !(tracked && ['ok', 'unchanged'].includes(row.state));
   status.dataset.tone = row.state === 'failed' ? 'bad' : reviewRun ? 'warn' :
     row.state === 'not_run' ? 'idle' : 'good';
-  line.append(element('h3', row.title), status, icon('chev'));
+  line.append(element('h3', heading), status, icon('chev'));
   const info = element('div');
   info.className = 'info';
   summary.append(line);
@@ -1459,8 +1459,11 @@ function showDashboard(input) {
       }
       const targets = new Map();
       for (const row of orderedCards(rows)) {
-        const item = card(row);
-        item.spending = Array.isArray(row.monthly);
+        // Billing includes billingCheckedAt even when the check date is unavailable.
+        const expense = spending && Array.isArray(row.monthly);
+        const heading = expense ? ('billingCheckedAt' in row ? '課金' : '通販') : row.title;
+        const item = card(row,heading);
+        item.spending = expense;
         item.routine = row.recurring && !row.review && row.state !== 'failed' && !row.progress?.visible &&
           !row.monthly && !row.memos?.length && !Number.isSafeInteger(row.order);
         targets.set(row,item);
@@ -1529,15 +1532,7 @@ function showDashboard(input) {
     select(filter, groups.find(group => group[0] === filter)[2]);
   }
   renderGroups();
-  const facts = element('span');
-  facts.className = 'facts';
-  for (const [name, at] of [['シート最終反映', data.reflectedAt], ['画面取得', data.fetchedAt]]) {
-    if (!at) continue;
-    const fact = element('span', name);
-    fact.append(timestamp(at));
-    facts.append(fact);
-  }
-  message.replaceChildren(facts);
+  message.replaceChildren();
   document.getElementById('notice').hidden = data.progressComplete !== false;
   dashboard.hidden = false;
   refresh.hidden = false;

@@ -89,6 +89,8 @@ def check_task_tools(browser,address,source):
     for width in (320,375,390,1280):
         page.set_viewport_size({'width':width,'height':844})
         assert group.locator('h2').inner_text()=='今月の支出'
+        assert group.locator('h3').all_text_contents()==['課金','通販']
+        assert page.locator('#message').is_hidden() and not page.locator('#message').text_content()
         assert group.locator('.balance strong').all_text_contents()==['2,400円','12,000円']
         assert spend.count()==2 and page.locator('#tasks > ul .balance').count()==0
         assert group.bounding_box()['y'] < page.locator('#tasks > ul').bounding_box()['y']
@@ -104,13 +106,24 @@ def check_task_tools(browser,address,source):
             assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
             slot.locator('summary').tap()
         spend.last.locator('.pin').tap()
-        assert spend.first.locator('h3').inner_text()=='通販集計'
+        assert spend.first.locator('h3').inner_text()=='通販'
         spend.first.locator('.pin').tap()
-        assert spend.first.locator('h3').inner_text()=='ゲーム課金の月次集計'
+        assert spend.first.locator('h3').inner_text()=='課金'
         choose_filter(page,'upcoming')
         assert group.count()==0 and page.locator('#tasks > ul .balance').count()==2
         choose_filter(page,'all')
         print('PASS spending cards',width)
+    page.evaluate('''data=>{
+        const bill={...data.tasks[2],billingCheckedAt:'',monthly:[]};
+        const shop={...data.tasks[3],label:'一部未確認',state:'unverified',review:true,monthly:[]};
+        showDashboard({...data,tasks:[bill,shop]});
+    }''',fixture)
+    assert group.locator('h3').all_text_contents()==['課金','通販']
+    assert group.locator('.state').last.inner_text()=='一部未確認'
+    assert group.locator('.balance strong').all_text_contents()==['今月は未確認']*2
+    page.evaluate('data=>showDashboard({...data,tasks:null})',fixture)
+    assert '取得できません' in page.locator('#regularStatus').inner_text()
+    assert page.locator('#refresh').is_visible()
     ctx.close()
 
 
@@ -1257,8 +1270,8 @@ with sync_playwright() as playwright:
                         assert page.locator('summary').nth(2).locator('.stage,.meter').count() == 0
                         assert page.locator('summary').nth(3).locator('.stage,.meter').count() == 0
                         assert page.locator('#tasks img').count() == 0
-                        assert 'シート最終反映' in page.locator('#message').inner_text()
-                        assert '画面取得' in page.locator('#message').inner_text()
+                        assert page.locator('#message').is_hidden()
+                        assert not page.locator('#message').text_content()
                         choose_filter(page,'progress')
                         shipment = page.locator('summary').first
                         assert shipment.locator('.stage strong').inner_text() == '国内配送'
