@@ -34,6 +34,7 @@ button{font:inherit;color:inherit;cursor:pointer}
 .place-heading{margin:0;font-size:1rem}
 .place{border:0;background:none;text-align:left;font-weight:720;padding:0;display:flex;gap:8px;align-items:center;min-height:44px;width:100%}
 .address{margin:0;color:var(--muted);font-size:.92rem}
+.access{margin:4px 0;color:var(--ink);font-size:.875rem;font-weight:650}
 .actions{display:flex;gap:12px;flex-wrap:wrap}
 .actions a{display:inline-flex;align-items:center;min-height:44px;font-size:.92rem;color:#194d80;font-weight:650}
 .badge,.pin{display:grid;place-items:center;flex-shrink:0;background:var(--blue);color:#fff;border-radius:50%;font-size:.875rem;font-weight:750;width:27px;height:27px}
@@ -52,7 +53,7 @@ footer{margin:17px 0 28px;color:var(--muted);font-size:.875rem}
 <header><div class="wrap"><div class="hero">
 <a href="../">Dot ダッシュボード</a>
 <h1>さっぽろ雪まつり｜まち歩きマップ</h1>
-<p>大通・すすきのの会場と、近くの食事スポット。</p>
+<p>大通・すすきのの会場と、市電・地下鉄で訪ねる食事・喫茶スポット。</p>
 </div></div></header>
 <main class="wrap">
 <div class="bar" aria-label="スポットの種類">
@@ -71,7 +72,7 @@ footer{margin:17px 0 28px;color:var(--muted);font-size:.875rem}
 <section class="list" id="list" aria-label="行き先一覧"></section>
 </div>
 <noscript>地図と一覧の表示には JavaScript が必要です。<a href="https://www.snowfes.com/">雪まつり公式サイト</a>から会場情報を確認できます。</noscript>
-<footer>ピンは施設の位置や会場の目印です。最新の開催内容・営業時間は各公式サイトでご確認ください。</footer>
+<footer>ピンは施設の位置や会場の目印です。最新の開催内容・営業時間は各公式サイトでご確認ください。徒歩時間は目安です。積雪・凍結時は余裕を持って移動してください。</footer>
 </main>
 <script>
 document.addEventListener('DOMContentLoaded',()=>{
@@ -177,6 +178,55 @@ document.addEventListener('DOMContentLoaded',()=>{
       141.35185944
     ],
     "url": "https://www.gardenscabin.com/"
+  },
+  {
+    "id": "hanamaru-minami25",
+    "kind": "food",
+    "name": "回転寿司 根室花まる 南25条店",
+    "address": "札幌市中央区南25条西14丁目1-11",
+    "point": [
+      43.0257828,
+      141.3398902
+    ],
+    "url": "https://www.sushi-hanamaru.com/store/details/s02.html",
+    "access": "市電｜中央図書館前 → 徒歩約9分・約650m（福住・桑園通経由）",
+    "walkFrom": "札幌市電 中央図書館前"
+  },
+  {
+    "id": "toriton-toyohira",
+    "kind": "food",
+    "name": "回転寿し トリトン 豊平店",
+    "address": "札幌市豊平区豊平4条6丁目1-10",
+    "point": [
+      43.0506336,
+      141.3721361
+    ],
+    "url": "https://toriton-kita1.jp/shop/toyohira/",
+    "access": "地下鉄 東豊線｜学園前駅 → 徒歩約5分"
+  },
+  {
+    "id": "ninja-honten",
+    "kind": "food",
+    "name": "薬膳スープカレー忍者 本店",
+    "address": "札幌市北区北22条西4丁目2-20",
+    "point": [
+      43.0884728,
+      141.3438065
+    ],
+    "url": "https://ninja22.owst.jp/map",
+    "access": "地下鉄 南北線｜北24条駅 4番出口 → 徒歩約4分"
+  },
+  {
+    "id": "miyakoshiya-honten",
+    "kind": "food",
+    "name": "円山坂下 宮越屋珈琲本店",
+    "address": "札幌市中央区南2条西28丁目1",
+    "point": [
+      43.0541094,
+      141.315684
+    ],
+    "url": "https://www.miyakoshiya-coffee.co.jp/shopinfo/honten",
+    "access": "地下鉄 東西線｜円山公園駅"
   }
 ];
   const list=document.getElementById('list'), count=document.getElementById('count');
@@ -187,8 +237,10 @@ document.addEventListener('DOMContentLoaded',()=>{
   const el=(tag,cls,txt)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(txt)n.textContent=txt;return n;};
   const link=(text,url)=>{const n=el('a','',text);n.href=url;return n;};
   const gmaps=p=>'https://www.google.com/maps/search/?api=1&query='+encodeURIComponent('札幌 '+(p.query||p.name)+' '+p.address);
+  const walkRoute=p=>'https://www.google.com/maps/dir/?api=1&origin='+encodeURIComponent(p.walkFrom)+'&destination='+encodeURIComponent(p.point.join(','))+'&travelmode=walking';
+  const accessLine=p=>p.access?[el('p','access',p.access)]:[];
   function locationLinks(p){
-    const n=el('div','actions');n.append(link('Google マップ',gmaps(p)),link(p.label||'公式サイト',p.url));return n;
+    const n=el('div','actions');n.append(link('Google マップ',gmaps(p)),link(p.label||'公式サイト',p.url));if(p.walkFrom)n.append(link('電停から徒歩経路',walkRoute(p)));return n;
   }
   function select(p){for(const [id,c] of cards)c.classList.toggle('active',id===p.id);}
   function fit(){
@@ -203,7 +255,7 @@ document.addEventListener('DOMContentLoaded',()=>{
       select(p);map.setView(p.point,Math.max(map.getZoom(),16),{animate:false});markers.get(p.id).openPopup();
       if(matchMedia('(max-width:769px)').matches)document.querySelector('.mapbox').scrollIntoView({block:'nearest'});
     });
-    h.append(b); n.append(h,el('p','address',p.address),locationLinks(p));list.append(n);cards.set(p.id,n);
+    h.append(b); n.append(h,el('p','address',p.address),...accessLine(p),locationLinks(p));list.append(n);cards.set(p.id,n);
   }
   function apply(k){
     visible=places.filter(p=>k==='all'||p.kind===k);
@@ -231,7 +283,7 @@ document.addEventListener('DOMContentLoaded',()=>{
         const num=String(i+1);
         const marker=L.marker(p.point,{icon:L.divIcon({className:'pin '+p.kind,html:num,iconSize:[30,30],iconAnchor:[15,15],popupAnchor:[0,-14]}),title:p.name,alt:p.name});
         marker.on('add',()=>marker.getElement()?.setAttribute('aria-label',p.name));
-        const popup=el('div');popup.append(el('strong','',p.name),el('p','address',p.address),locationLinks(p));
+        const popup=el('div');popup.append(el('strong','',p.name),el('p','address',p.address),...accessLine(p),locationLinks(p));
         marker.bindPopup(popup);marker.on('popupopen',()=>select(p));markers.set(p.id,marker);
       }
       map=instance;reset.hidden=false;
