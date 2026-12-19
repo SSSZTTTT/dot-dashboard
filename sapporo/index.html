@@ -100,6 +100,14 @@ footer{margin:17px 0 28px;color:var(--muted);font-size:.875rem}
 <script>
 document.addEventListener('DOMContentLoaded',()=>{
   // All places are public. Do not add reservation details or a personal itinerary.
+  const stops={
+    SC02:["西8丁目",43.058134,141.346208],
+    SC05:["西線6条",43.051500,141.335111],
+    SC12:["中央図書館前",43.030533,141.341412],
+    SC21:["東本願寺前",43.051694,141.349528],
+    SC23:["すすきの",43.055532,141.352635],
+    JR:["札幌駅",43.068564,141.350714]
+  };
   const places=[
   {
     "id": "odori",
@@ -126,6 +134,7 @@ document.addEventListener('DOMContentLoaded',()=>{
   },
   {
     "id": "hanamaru",
+    "stop": "SC23",
     "kind": "food",
     "name": "回転寿司 根室花まる ココノススキノ店",
     "address": "札幌市中央区南4条西4丁目1-1 地下1階",
@@ -137,6 +146,7 @@ document.addEventListener('DOMContentLoaded',()=>{
   },
   {
     "id": "itadakimasu",
+    "stop": "SC23",
     "kind": "food",
     "name": "ジンギスカン 羊飼いの店 いただきます。",
     "address": "札幌市中央区南5条西5丁目1-6",
@@ -148,6 +158,7 @@ document.addEventListener('DOMContentLoaded',()=>{
   },
   {
     "id": "hotei",
+    "stop": "SC02",
     "kind": "food",
     "name": "中国料理 布袋 本店",
     "address": "札幌市中央区南1条西9丁目5-1 札幌L19ビル1階",
@@ -159,6 +170,7 @@ document.addEventListener('DOMContentLoaded',()=>{
   },
   {
     "id": "tetsuya",
+    "stop": "SC05",
     "kind": "food",
     "name": "らーめんてつや 南7条本店",
     "address": "札幌市中央区南7条西12丁目2-19",
@@ -170,6 +182,7 @@ document.addEventListener('DOMContentLoaded',()=>{
   },
   {
     "id": "toguchi",
+    "stop": "SC23",
     "kind": "food",
     "name": "らー麺とぐち すすきの本店",
     "address": "札幌市中央区南4条西4丁目 MYプラザビル1階",
@@ -181,6 +194,7 @@ document.addEventListener('DOMContentLoaded',()=>{
   },
   {
     "id": "shingen",
+    "stop": "SC21",
     "kind": "food",
     "name": "らーめん信玄 南6条店",
     "address": "札幌市中央区南6条西8丁目8-2",
@@ -204,6 +218,7 @@ document.addEventListener('DOMContentLoaded',()=>{
   },
   {
     "id": "hanamaru-minami25",
+    "stop": "SC12",
     "kind": "food",
     "name": "回転寿司 根室花まる 南25条店",
     "address": "札幌市中央区南25条西14丁目1-11",
@@ -282,6 +297,7 @@ document.addEventListener('DOMContentLoaded',()=>{
   },
   {
     "id": "hanamaru-stellar",
+    "stop": "JR",
     "kind": "food",
     "name": "回転寿司 根室花まる JRタワーステラプレイス店",
     "address": "札幌市中央区北5条西4丁目 ステラプレイス6F",
@@ -293,6 +309,15 @@ document.addEventListener('DOMContentLoaded',()=>{
     "access": "徒歩｜JR札幌駅直結・ステラプレイス6F"
   }
 ];
+  for(const p of places){
+    if(!p.stop)continue;
+    p.station=[p.stop,...stops[p.stop]];
+    if(!p.access){
+      const name=p.station[1];
+      p.access=p.stop==='SC23'?'徒歩｜目印は市電「すすきの」電停':'市電｜「'+name+'」電停から徒歩';
+      p.walkFrom='札幌市電 '+name;
+    }
+  }
   const list=document.getElementById('list'), count=document.getElementById('count');
   const reset=document.getElementById('reset'), help=document.getElementById('map-help');
   const actions=document.querySelector('.map-actions'), locate=document.getElementById('locate');
@@ -326,6 +351,7 @@ document.addEventListener('DOMContentLoaded',()=>{
       positionLayer=L.layerGroup([area,dot]).addTo(map);
       map.closePopup();
       stationDetail.hidden=true;
+      updateStations();
       map.fitBounds(area.getBounds(),{padding:[36,60],maxZoom:16,animate:false});
       locationStatus.textContent='青い点が現在地です。精度の目安は半径約'+Math.ceil(coords.accuracy)+'mです。';
     },error=>{
@@ -375,10 +401,12 @@ document.addEventListener('DOMContentLoaded',()=>{
   function select(p){
     for(const [id,c] of cards)c.classList.toggle('active',id===p.id);
     stationDetail.hidden=!p.station;
+    updateStations();
   }
   function updateStations(){
     for(const [p,m] of stations){
-      if(map.getZoom()>=14 && visible.includes(p))m.addTo(map);
+      const active=!stationDetail.hidden && cards.get(p.id).classList.contains('active');
+      if(map.getZoom()>=14 && visible.includes(p) && (active || (!p.stop && stationDetail.hidden)))m.addTo(map);
       else m.remove();
     }
   }
@@ -387,7 +415,8 @@ document.addEventListener('DOMContentLoaded',()=>{
     select(p);
     stationDetail.replaceChildren(details.get(p.id));
     const station=stations.get(p).getLatLng();
-    map.fitBounds([p.point,station],{paddingTopLeft:[74,106],paddingBottomRight:[74,70],maxZoom:17,animate:false});
+    map.fitBounds([p.point,station],{paddingTopLeft:[84,106],paddingBottomRight:[84,70],maxZoom:p.stop?19:17,animate:false});
+    updateStations();
   }
   function fit(){
     if(!map||visible.length===0)return;
@@ -436,8 +465,8 @@ document.addEventListener('DOMContentLoaded',()=>{
         markers.set(p.id,marker);
         if(p.station){
           const [code,name,lat,lng]=p.station;
-          const color={N:'#08744b',T:'#ad5000',H:'#007499'}[code[0]];
-          const label=el('span');label.append(el('b','',code),name);
+          const color={N:'#08744b',T:'#ad5000',H:'#007499',S:'#763c91',J:'#196436'}[code[0]];
+          const label=el('span');label.append(el('b','',code.startsWith('SC')?'市電 '+code:code),name);
           const icon=L.divIcon({className:'station'+(lat<p.point[0]?' south':''),html:label,iconSize:[16,16]});
           const station=L.marker([lat,lng],{icon,interactive:false,keyboard:false});
           station.on('add',()=>station.getElement().style.setProperty('--route',color));
@@ -449,7 +478,7 @@ document.addEventListener('DOMContentLoaded',()=>{
       }
       map=instance;
       map.on('zoomend',updateStations);
-      map.on('click',()=>{stationDetail.hidden=true;});
+      map.on('click',()=>{stationDetail.hidden=true;updateStations();});
       map.createPane('location').style.cssText='z-index:610;pointer-events:none';
       actions.hidden=false;
       locate.addEventListener('click',showLocation);
