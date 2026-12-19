@@ -388,7 +388,7 @@ document.addEventListener('DOMContentLoaded',()=>{
   for(const b of filters)b.addEventListener('click',()=>apply(b.dataset.filter));
   if(window.L){
     try{
-      const instance=L.map('map',{scrollWheelZoom:false,maxZoom:19,attributionControl:false});
+      const instance=L.map('map',{scrollWheelZoom:true,maxZoom:19,attributionControl:false});
       L.control.attribution({prefix:false}).addTo(instance);
       let loaded=false;
       const layer=L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'});
