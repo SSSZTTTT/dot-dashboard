@@ -53,7 +53,7 @@ footer{margin:17px 0 28px;color:var(--muted);font-size:.875rem}
 <header><div class="wrap"><div class="hero">
 <a href="../">Dot ダッシュボード</a>
 <h1>さっぽろ雪まつり｜まち歩きマップ</h1>
-<p>大通・すすきのの会場と、市電・地下鉄で訪ねる食事・喫茶スポット。</p>
+<p>大通・すすきのの会場と、市電・地下鉄で訪ねる食事スポット。</p>
 </div></div></header>
 <main class="wrap">
 <div class="bar" aria-label="スポットの種類">
@@ -217,16 +217,52 @@ document.addEventListener('DOMContentLoaded',()=>{
     "access": "地下鉄 南北線｜北24条駅 4番出口 → 徒歩約4分"
   },
   {
-    "id": "miyakoshiya-honten",
+    "id": "toriton-maruyama",
     "kind": "food",
-    "name": "円山坂下 宮越屋珈琲本店",
-    "address": "札幌市中央区南2条西28丁目1",
+    "name": "回転寿し トリトン 円山店",
+    "address": "札幌市中央区北4条西23丁目2-17",
     "point": [
-      43.0541094,
-      141.315684
+      43.0624065,
+      141.3204304
     ],
-    "url": "https://www.miyakoshiya-coffee.co.jp/shopinfo/honten",
-    "access": "地下鉄 東西線｜円山公園駅"
+    "url": "https://toriton-kita1.jp/shop/maruyama/",
+    "access": "地下鉄 東西線｜大通駅から4駅 → 西28丁目駅から徒歩約5分"
+  },
+  {
+    "id": "toriton-hiragishi",
+    "kind": "food",
+    "name": "回転寿し トリトン 平岸店",
+    "address": "札幌市豊平区平岸2条15丁目",
+    "point": [
+      43.0243804,
+      141.3665081
+    ],
+    "url": "https://toriton-kita1.jp/shop/hiragishi/",
+    "access": "地下鉄 南北線｜すすきの駅から5駅 → 南平岸駅から徒歩約7分"
+  },
+  {
+    "id": "hanamaru-nango",
+    "kind": "food",
+    "name": "回転寿司 根室花まる 南郷店",
+    "address": "札幌市白石区南郷通19丁目南8-2",
+    "point": [
+      43.0292055,
+      141.4352306
+    ],
+    "url": "https://www.sushi-hanamaru.com/store/details/s04.html",
+    "access": "地下鉄 東西線｜大通駅から7駅 → 南郷18丁目駅から徒歩約1分"
+  },
+  {
+    "id": "hanamaru-stellar",
+    "kind": "food",
+    "name": "回転寿司 根室花まる JRタワーステラプレイス店",
+    "address": "札幌市中央区北5条西4丁目 ステラプレイス6F",
+    "point": [
+      43.0679281,
+      141.3501447
+    ],
+    "url": "https://www.sushi-hanamaru.com/store/details/s03.html",
+    "access": "地下鉄 南北線・東豊線｜大通駅から1駅 → さっぽろ駅から地下直結、徒歩で館内へ（6F）"
   }
 ];
   const list=document.getElementById('list'), count=document.getElementById('count');
