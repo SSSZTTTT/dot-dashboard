@@ -51,8 +51,8 @@ button{font:inherit;color:inherit;cursor:pointer}
 .station span{position:absolute;left:50%;transform:translateX(-50%);bottom:17px;background:white;border:2px solid var(--route);border-radius:7px;padding:3px 6px;white-space:nowrap;color:var(--ink);font:bold 13px/1.3 system-ui;box-shadow:0 1px 5px #102d4930}
 .station.south span{bottom:auto;top:17px}
 .station.overview-sc02 span{transform:translateX(-85%)}
-.station.overview-sc23 span{bottom:auto;left:32px;top:50%;transform:translateY(-50%)}
-.station.overview-sc23:before{content:"";position:absolute;left:12px;top:5px;width:20px;height:2px;background:var(--route)}
+.station.overview-n08 span{bottom:auto;left:32px;top:50%;transform:translateY(-50%)}
+.station.overview-n08:before{content:"";position:absolute;left:12px;top:5px;width:20px;height:2px;background:var(--route)}
 .station b{background:var(--route);color:white;border-radius:4px;padding:1px 4px;margin-right:4px}
 #station-detail{background:white;padding:10px 12px;font-size:.92rem}
 #station-detail p{margin:3px 0}
@@ -108,7 +108,6 @@ document.addEventListener('DOMContentLoaded',()=>{
     SC05:["西線6条",43.051500,141.335111],
     SC11:["電車事業所前",43.030611,141.337694],
     SC21:["東本願寺前",43.051694,141.349528],
-    SC23:["すすきの",43.055532,141.352635],
     JR:["札幌駅",43.068564,141.350714]
   };
   const places=[
@@ -137,7 +136,6 @@ document.addEventListener('DOMContentLoaded',()=>{
   },
   {
     "id": "hanamaru",
-    "stop": "SC23",
     "kind": "food",
     "name": "回転寿司 根室花まる ココノススキノ店",
     "address": "札幌市中央区南4条西4丁目1-1 地下1階",
@@ -149,7 +147,8 @@ document.addEventListener('DOMContentLoaded',()=>{
   },
   {
     "id": "itadakimasu",
-    "stop": "SC23",
+    "station": ["N08","すすきの駅",43.055361,141.353376],
+    "exit": {"number":5,"point":[43.055245,141.353267],"meters":240},
     "kind": "food",
     "name": "ジンギスカン 羊飼いの店 いただきます。",
     "address": "札幌市中央区南5条西5丁目1-6",
@@ -185,7 +184,8 @@ document.addEventListener('DOMContentLoaded',()=>{
   },
   {
     "id": "toguchi",
-    "stop": "SC23",
+    "station": ["N08","すすきの駅",43.055361,141.353376],
+    "exit": {"number":2,"point":[43.055758,141.352852],"meters":100},
     "kind": "food",
     "name": "らー麺とぐち すすきの本店",
     "address": "札幌市中央区南4条西4丁目 MYプラザビル1階",
@@ -313,11 +313,15 @@ document.addEventListener('DOMContentLoaded',()=>{
   }
 ];
   for(const p of places){
+    if(p.exit){
+      p.access='徒歩｜地下鉄南北線 '+p.station[1]+p.exit.number+'番出口から約'+p.exit.meters+'m';
+      p.walkFrom=p.exit.point.join(',');
+    }
     if(!p.stop)continue;
     p.station=[p.stop,...stops[p.stop]];
     if(!p.access){
       const name=p.station[1];
-      p.access=p.stop==='SC23'?'徒歩｜目印は市電「すすきの」電停':'市電｜「'+name+'」電停から徒歩';
+      p.access='市電｜「'+name+'」電停から徒歩';
       p.walkFrom='札幌市電 '+name;
     }
   }
@@ -399,7 +403,7 @@ document.addEventListener('DOMContentLoaded',()=>{
   const walkRoute=p=>'https://www.google.com/maps/dir/?api=1&origin='+encodeURIComponent(p.walkFrom)+'&destination='+encodeURIComponent(p.point.join(','))+'&travelmode=walking';
   const accessLine=p=>p.access?[el('p','access',p.access)]:[];
   function locationLinks(p){
-    const n=el('div','actions');n.append(link('Google マップ',gmaps(p)),link(p.label||'公式サイト',p.url));if(p.walkFrom)n.append(link('電停から徒歩経路',walkRoute(p)));return n;
+    const n=el('div','actions');n.append(link('Google マップ',gmaps(p)),link(p.label||'公式サイト',p.url));if(p.walkFrom)n.append(link(p.exit?p.exit.number+'番出口から徒歩経路':'電停から徒歩経路',walkRoute(p)));return n;
   }
   function select(p){
     for(const [id,c] of cards)c.classList.toggle('active',id===p.id);
@@ -415,7 +419,12 @@ document.addEventListener('DOMContentLoaded',()=>{
         shown.add(code);
         m.addTo(map);
         m.getElement().classList.toggle('overview-sc02',stationDetail.hidden && code==='SC02');
-        m.getElement().classList.toggle('overview-sc23',stationDetail.hidden && code==='SC23');
+        if(p.exit){
+          const overview=stationDetail.hidden;
+          m.setLatLng(overview?p.station.slice(2):p.exit.point);
+          m.getElement().classList.toggle('overview-n08',overview);
+          m.getElement().querySelector('span').lastChild.textContent=p.station[1]+(overview?'':' '+p.exit.number+'番出口');
+        }
       }else m.remove();
     }
   }
@@ -423,8 +432,8 @@ document.addEventListener('DOMContentLoaded',()=>{
     map.closePopup();
     select(p);
     stationDetail.replaceChildren(details.get(p.id));
-    const station=stations.get(p).getLatLng();
-    map.fitBounds([p.point,station],{paddingTopLeft:[84,106],paddingBottomRight:[84,70],maxZoom:p.stop?19:17,animate:false});
+    const station=p.exit?.point || stations.get(p).getLatLng();
+    map.fitBounds([p.point,station],{paddingTopLeft:[84,106],paddingBottomRight:[84,70],maxZoom:p.stop||p.exit?19:17,animate:false});
     updateStations();
   }
   function fit(){
