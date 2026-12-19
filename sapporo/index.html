@@ -47,6 +47,12 @@ button{font:inherit;color:inherit;cursor:pointer}
 .badge,.pin{display:grid;place-items:center;flex-shrink:0;background:var(--blue);color:#fff;border-radius:50%;font-size:.875rem;font-weight:750;width:27px;height:27px}
 .food{background:var(--food)} .stay{background:var(--stay)}
 .leaflet-marker-icon.pin{display:grid;border:2px solid #fff;box-shadow:0 2px 6px #102d4975}
+.station{background:var(--route);border:2px solid white;border-radius:50%;box-shadow:0 1px 4px #102d4975}
+.station span{position:absolute;left:50%;transform:translateX(-50%);bottom:17px;background:white;border:2px solid var(--route);border-radius:7px;padding:3px 6px;white-space:nowrap;color:var(--ink);font:bold 13px/1.3 system-ui;box-shadow:0 1px 5px #102d4930}
+.station.south span{bottom:auto;top:17px}
+.station b{background:var(--route);color:white;border-radius:4px;padding:1px 4px;margin-right:4px}
+#station-detail{background:white;padding:10px 12px;font-size:.92rem}
+#station-detail p{margin:3px 0}
 .leaflet-popup-content{font-size:.95rem}
 .leaflet-popup-content p{margin:4px 0}
 .leaflet-container a{color:#174c80}
@@ -79,6 +85,7 @@ footer{margin:17px 0 28px;color:var(--muted);font-size:.875rem}
 <button class="reset" id="reset" type="button">全体に戻す</button>
 </div>
 <p id="location-status" role="status"></p>
+<div id="station-detail" hidden></div>
 <p id="map-help">地図が表示されない場合は一覧から開けます。</p>
 </section>
 <section class="list" id="list" aria-label="行き先一覧">
@@ -88,7 +95,7 @@ footer{margin:17px 0 28px;color:var(--muted);font-size:.875rem}
 </section>
 </div>
 <noscript>地図と一覧の表示には JavaScript が必要です。<a href="https://www.snowfes.com/">雪まつり公式サイト</a>から会場情報を確認できます。</noscript>
-<footer>ピンは施設の位置や会場の目印です。最新の開催内容・営業時間は各公式サイトでご確認ください。徒歩時間は目安です。積雪・凍結時は余裕を持って移動してください。</footer>
+<footer>ピンは施設の位置や会場の目印です。最新の開催内容・営業時間は各公式サイトでご確認ください。徒歩時間は目安です。積雪・凍結時は余裕を持って移動してください。<br>駅の位置は中山圭太郎「<a href="https://linkdata.org/work/rdf1s3674i/Sapporo_Municipal_Subway.html">札幌市営地下鉄の駅</a>」から抜粋（<a href="https://creativecommons.org/licenses/by-sa/3.0/deed.ja">CC BY-SA 3.0</a>）。</footer>
 </main>
 <script>
 document.addEventListener('DOMContentLoaded',()=>{
@@ -218,6 +225,7 @@ document.addEventListener('DOMContentLoaded',()=>{
       141.3721361
     ],
     "url": "https://toriton-kita1.jp/shop/toyohira/",
+    "station": ["H10","学園前駅",43.047387,141.369032],
     "access": "地下鉄 東豊線｜学園前駅 → 徒歩約5分"
   },
   {
@@ -230,6 +238,7 @@ document.addEventListener('DOMContentLoaded',()=>{
       141.3438065
     ],
     "url": "https://ninja22.owst.jp/map",
+    "station": ["N03","北24条駅",43.089764,141.344657],
     "access": "地下鉄 南北線｜北24条駅 4番出口 → 徒歩約4分"
   },
   {
@@ -242,6 +251,7 @@ document.addEventListener('DOMContentLoaded',()=>{
       141.3204304
     ],
     "url": "https://toriton-kita1.jp/shop/maruyama/",
+    "station": ["T05","西28丁目駅",43.060949,141.314501],
     "access": "地下鉄 東西線｜大通駅から4駅 → 西28丁目駅から徒歩約5分"
   },
   {
@@ -254,6 +264,7 @@ document.addEventListener('DOMContentLoaded',()=>{
       141.3665081
     ],
     "url": "https://toriton-kita1.jp/shop/hiragishi/",
+    "station": ["N13","南平岸駅",43.026797,141.371297],
     "access": "地下鉄 南北線｜すすきの駅から5駅 → 南平岸駅から徒歩約7分"
   },
   {
@@ -266,6 +277,7 @@ document.addEventListener('DOMContentLoaded',()=>{
       141.4352306
     ],
     "url": "https://www.sushi-hanamaru.com/store/details/s04.html",
+    "station": ["T16","南郷18丁目駅",43.030321,141.435034],
     "access": "地下鉄 東西線｜大通駅から7駅 → 南郷18丁目駅から徒歩約1分"
   },
   {
@@ -278,7 +290,7 @@ document.addEventListener('DOMContentLoaded',()=>{
       141.3501447
     ],
     "url": "https://www.sushi-hanamaru.com/store/details/s03.html",
-    "access": "地下鉄 南北線・東豊線｜大通駅から1駅 → さっぽろ駅から地下直結、徒歩で館内へ（6F）"
+    "access": "徒歩｜JR札幌駅直結・ステラプレイス6F"
   }
 ];
   const list=document.getElementById('list'), count=document.getElementById('count');
@@ -313,6 +325,7 @@ document.addEventListener('DOMContentLoaded',()=>{
       const dot=L.circleMarker(point,{pane:'location',radius:8,color:'white',weight:3,fillColor:'#1671de',fillOpacity:1,interactive:false});
       positionLayer=L.layerGroup([area,dot]).addTo(map);
       map.closePopup();
+      stationDetail.hidden=true;
       map.fitBounds(area.getBounds(),{padding:[36,60],maxZoom:16,animate:false});
       locationStatus.textContent='青い点が現在地です。精度の目安は半径約'+Math.ceil(coords.accuracy)+'mです。';
     },error=>{
@@ -324,7 +337,8 @@ document.addEventListener('DOMContentLoaded',()=>{
     },{enableHighAccuracy:true,timeout:12000,maximumAge:0});
   }
   const filters=[...document.querySelectorAll('[data-filter]')];
-  const cards=new Map(),markers=new Map();
+  const cards=new Map(),markers=new Map(),details=new Map(),stations=new Map();
+  const stationDetail=document.getElementById('station-detail');
   const sort=document.getElementById('sort'), distances=new Map();
   function orderCards(){
     const ordered=[...places];
@@ -343,7 +357,7 @@ document.addEventListener('DOMContentLoaded',()=>{
         label='現在地から直線で約'+(meters<1000?Math.round(meters)+'m':(meters/1000).toFixed(1)+'km');
       }
       cards.get(p.id).querySelector('.distance').textContent=label;
-      markers.get(p.id).getPopup().getContent().querySelector('.distance').textContent=label;
+      details.get(p.id).querySelector('.distance').textContent=label;
     }
     sort.parentElement.hidden=!origin;
     orderCards();
@@ -358,7 +372,23 @@ document.addEventListener('DOMContentLoaded',()=>{
   function locationLinks(p){
     const n=el('div','actions');n.append(link('Google マップ',gmaps(p)),link(p.label||'公式サイト',p.url));if(p.walkFrom)n.append(link('電停から徒歩経路',walkRoute(p)));return n;
   }
-  function select(p){for(const [id,c] of cards)c.classList.toggle('active',id===p.id);}
+  function select(p){
+    for(const [id,c] of cards)c.classList.toggle('active',id===p.id);
+    stationDetail.hidden=!p.station;
+  }
+  function updateStations(){
+    for(const [p,m] of stations){
+      if(map.getZoom()>=14 && visible.includes(p))m.addTo(map);
+      else m.remove();
+    }
+  }
+  function showStation(p){
+    map.closePopup();
+    select(p);
+    stationDetail.replaceChildren(details.get(p.id));
+    const station=stations.get(p).getLatLng();
+    map.fitBounds([p.point,station],{paddingTopLeft:[74,106],paddingBottomRight:[74,70],maxZoom:17,animate:false});
+  }
   function fit(){
     if(!map||visible.length===0)return;
     map.fitBounds(visible.map(p=>p.point),{padding:[28,28],maxZoom:16,animate:false});
@@ -368,12 +398,14 @@ document.addEventListener('DOMContentLoaded',()=>{
     b.type='button'; b.append(el('span','badge '+p.kind,''+(i+1)),el('span','',p.name));
     b.addEventListener('click',()=>{
       if(!map){location.href=gmaps(p);return;}
-      select(p);map.setView(p.point,Math.max(map.getZoom(),16),{animate:false});markers.get(p.id).openPopup();
+      if(p.station)showStation(p);
+      else{select(p);map.setView(p.point,Math.max(map.getZoom(),16),{animate:false});markers.get(p.id).openPopup();}
       if(matchMedia('(max-width:769px)').matches)document.querySelector('.mapbox').scrollIntoView({block:'nearest'});
     });
     h.append(b); n.append(h,el('span','distance'),el('p','address',p.address),...accessLine(p),locationLinks(p));list.append(n);cards.set(p.id,n);
   }
   function apply(k){
+    stationDetail.hidden=true;
     visible=places.filter(p=>k==='all'||p.kind===k);
     const showing=new Set(visible.map(p=>p.id));
     for(const p of places){
@@ -382,7 +414,7 @@ document.addEventListener('DOMContentLoaded',()=>{
     }
     for(const b of filters)b.setAttribute('aria-pressed',String(b.dataset.filter===k));
     count.value=visible.length+'件';
-    if(map)map.closePopup();
+    if(map){map.closePopup();updateStations();}
     fit();
   }
   for(const b of filters)b.addEventListener('click',()=>apply(b.dataset.filter));
@@ -400,9 +432,24 @@ document.addEventListener('DOMContentLoaded',()=>{
         const marker=L.marker(p.point,{icon:L.divIcon({className:'pin '+p.kind,html:num,iconSize:[30,30],iconAnchor:[15,15],popupAnchor:[0,-14]}),title:p.name,alt:p.name});
         marker.on('add',()=>marker.getElement()?.setAttribute('aria-label',p.name));
         const popup=el('div');popup.append(el('strong','',p.name),el('span','distance'),el('p','address',p.address),...accessLine(p),locationLinks(p));
-        marker.bindPopup(popup);marker.on('popupopen',()=>select(p));markers.set(p.id,marker);
+        details.set(p.id,popup);
+        markers.set(p.id,marker);
+        if(p.station){
+          const [code,name,lat,lng]=p.station;
+          const color={N:'#08744b',T:'#ad5000',H:'#007499'}[code[0]];
+          const label=el('span');label.append(el('b','',code),name);
+          const icon=L.divIcon({className:'station'+(lat<p.point[0]?' south':''),html:label,iconSize:[16,16]});
+          const station=L.marker([lat,lng],{icon,interactive:false,keyboard:false});
+          station.on('add',()=>station.getElement().style.setProperty('--route',color));
+          stations.set(p,station);
+          marker.on('click',()=>showStation(p));
+        }else{
+          marker.bindPopup(popup);marker.on('popupopen',()=>select(p));
+        }
       }
       map=instance;
+      map.on('zoomend',updateStations);
+      map.on('click',()=>{stationDetail.hidden=true;});
       map.createPane('location').style.cssText='z-index:610;pointer-events:none';
       actions.hidden=false;
       locate.addEventListener('click',showLocation);
