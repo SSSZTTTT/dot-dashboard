@@ -27,6 +27,9 @@ fixture = {
                             'at': '2026-12-11T07:00:00+09:00', 'confirmed': []}}]
 }
 
+def settle_folds(page):
+    page.wait_for_function("!document.querySelector('details[data-closing]')")
+
 def choose_filter(page,key):
     picker=page.locator('#filterSelect')
     if picker.is_visible():
@@ -109,6 +112,7 @@ def check_task_tools(browser,address,source):
             assert not spend.nth(1-index).locator('.monthly').is_visible()
             assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
             slot.locator('summary').tap()
+            settle_folds(page)
         spend.last.locator('.pin').tap()
         assert spend.first.locator('h3').inner_text()=='通販'
         spend.first.locator('.pin').tap()
@@ -164,6 +168,7 @@ def check_task_tools(browser,address,source):
         assert '一部未確認' in spend.last.inner_text() and '概算を含む' in spend.last.inner_text()
         for index,opened in [(0,1),(1,2),(0,1),(1,0)]:
             spend.nth(index).locator('summary').tap()
+            settle_folds(page)
             assert group.locator('details[open]').count()==opened
             assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
             left,right=[slot.bounding_box() for slot in spend.all()]
@@ -320,6 +325,7 @@ def check_highlights(page):
     assert changes.locator('.recent-read').is_hidden()
     changes.locator('summary').click()
     assert changes.locator('.recent-read').is_visible()
+    changes.evaluate('el=>Promise.all(el.getAnimations({subtree:true}).map(a=>a.finished))')
     assert changes.evaluate("""section => {
         const box = name => section.querySelector(name).getBoundingClientRect();
         const list = box('.recent-entries'), button = box('.recent-read');
@@ -327,6 +333,10 @@ def check_highlights(page):
                Math.abs(list.right - button.right) < 1 && button.top >= list.bottom &&
                list.width >= section.clientWidth - 22 && button.height >= 44;
     }""")
+    changes.locator('summary').click()
+    settle_folds(page)
+    assert changes.locator('.recent-read').is_hidden()
+    changes.locator('summary').click()
     assert changes.locator('b').inner_text() == '配送が進行・金額変更・リンク追加'
     assert '架空' not in page.evaluate('localStorage.getItem(comparisonKey)')
     assert page.evaluate('document.documentElement.scrollWidth === innerWidth')
@@ -379,7 +389,33 @@ def check_disclosure_motion(page):
                 assert motion==(['none','0s','0s'] if reduced else ['revealDetails','0.19s','0.19s']), (selector,motion)
                 if selector!='.routine':
                     summary.press('Space')
-                    assert not d.evaluate('el=>el.open')
+                    if not reduced:
+                        settle_folds(page)
+                    assert not d.evaluate('el=>el.open') and summary.evaluate('s=>document.activeElement===s')
+            if not reduced:
+                result=page.evaluate('''()=>{
+                    const d=document.querySelector('#spending details'), s=d.querySelector('summary');
+                    s.click();
+                    const start=d.offsetHeight;
+                    s.click();
+                    const a=d.getAnimations().find(a=>a.effect.getKeyframes()[0].height);
+                    a.pause();
+                    a.currentTime=95;
+                    const mid=d.offsetHeight;
+                    const wide=d.offsetWidth===document.querySelector('#spending').offsetWidth;
+                    const open=d.open;
+                    s.click();
+                    return {open,wide,start,mid,end:s.offsetHeight,reversed:!d.hasAttribute('data-closing')};
+                }''')
+                assert result['open'] and result['wide'] and result['reversed'],result
+                assert result['start']>result['mid']>result['end'],result
+                page.wait_for_function("!document.querySelector('#spending details').getAnimations().length")
+                assert page.locator('#spending details').first.evaluate('d=>d.open')
+                page.evaluate('''data=>{
+                    document.querySelector('#spending summary').click();
+                    showDashboard(data);
+                }''',fixture)
+                assert not page.locator('#tasks details[open]').count()
             assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
         print('PASS disclosure motion and reduced motion',width)
     page.emulate_media(reduced_motion='no-preference')
@@ -689,6 +725,7 @@ def check_card_grid(page):
             summary.click()
             check_positions(rects, {index})
             summary.click()
+            settle_folds(page)
             assert boxes() == rects
         if columns == 1:
             assert rects[1]['height'] < 92
@@ -707,11 +744,14 @@ def check_card_grid(page):
         page.locator('#spending summary').click()
         page.locator('#spending').get_by_role('button', name='年月を選択').click()
         page.locator('#spending summary').click()
+        settle_folds(page)
         check_positions(rects, {0, 1, below})
         rows.first.locator('summary').click()
+        settle_folds(page)
         check_positions(rects, {1, below})
         for index in (1, below):
             rows.nth(index).locator('summary').click()
+            settle_folds(page)
         assert boxes() == rects
     # A finished card returns to a single slot as soon as the local timer removes its meter.
     page.set_viewport_size({'width': 1280, 'height': 960})

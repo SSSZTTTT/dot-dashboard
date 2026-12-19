@@ -115,6 +115,7 @@ summary.has-balance{padding-block:9px}
 .has-balance .next{margin-top:4px}
 details[open]>summary .chev{transform:rotate(180deg)}
 @media (prefers-reduced-motion:no-preference){
+  :is(#tasks,.recent-layout) details[data-closing]>summary .chev{transform:rotate(0)}
   /* Reveal the content without resizing the measured card grid each frame. */
   @keyframes revealDetails{
     from{opacity:.35;transform:translateY(-5px);clip-path:inset(0 0 100%)}

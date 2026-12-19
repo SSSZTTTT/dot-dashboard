@@ -640,6 +640,53 @@ function runTimeline(row, tracked, finished) {
   }
   return timeline;
 }
+// Keep native details open until the last frame, including the spending grid.
+const closingDetails = new WeakMap();
+function revealTarget(details) {
+  closingDetails.get(details)?.cancel();
+  details.open = true;
+}
+document.addEventListener('click', event => {
+  const summary = event.target.closest?.(':is(#tasks,.recent-layout) details > summary');
+  const details = summary?.parentElement;
+  if (!details?.open || event.defaultPrevented || !details.animate ||
+      event.target.closest('a,button,input,select,textarea')) return;
+  const previous = closingDetails.get(details);
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    previous?.cancel();
+    return;
+  }
+  event.preventDefault();
+  if (previous) {
+    previous.reverse();
+    details.toggleAttribute('data-closing');
+    return;
+  }
+  const start = details.offsetHeight;
+  const end = summary.offsetHeight + start - details.clientHeight;
+  if (start <= end) {
+    details.open = false;
+    return;
+  }
+  const animation = details.animate([{height:start+'px'}, {height:end+'px'}],
+    {duration:190, easing:'cubic-bezier(.35,0,.25,1)', fill:'both'});
+  closingDetails.set(details,animation);
+  details.setAttribute('data-closing','');
+  function clearAnimation() {
+    if (closingDetails.get(details) !== animation) return;
+    closingDetails.delete(details);
+    details.removeAttribute('data-closing');
+    animation.oncancel = animation.onfinish = null;
+    animation.cancel();
+  }
+  animation.oncancel = clearAnimation;
+  animation.onfinish = () => {
+    if (animation.playState !== 'finished') return;
+    if (details.hasAttribute('data-closing')) details.open = false;
+    clearAnimation();
+  };
+});
+
 // Preserve the grid's column assignments, including two-row progress cards.
 // Measure unshifted slots so offsets never accumulate between resize events.
 function positionCards(list) {
@@ -1042,9 +1089,9 @@ function setupHighlights(container, data, targets, recent) {
       button.append(element('span',text), element('b',label), icon('chev'));
       button.addEventListener('click', () => {
         const fold = target.closest('.routine,.completed');
-        if (fold) fold.open = true;
+        if (fold) revealTarget(fold);
         const details = target.querySelector('details');
-        if (details) details.open = true;
+        if (details) revealTarget(details);
         const focus = details?.querySelector('summary') || target;
         if (!details) focus.tabIndex = -1;
         focus.focus({preventScroll:true});
@@ -1411,7 +1458,7 @@ function todayView(rows) {
         if (filter !== 'all') filters.querySelector('[data-key="all"]').click();
         const target = [...document.querySelectorAll('#tasks > ul .manual')].find(el=>el.manualId === row.id);
         if (!target) return;
-        target.querySelector('details').open = true;
+        revealTarget(target.querySelector('details'));
         target.querySelector('summary').focus({preventScroll:true});
         requestAnimationFrame(()=>target.scrollIntoView({block:'center'}));
       };
