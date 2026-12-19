@@ -400,7 +400,7 @@ function card(row, heading = row.title, spending = false) {
   }
   if (row.frequency) {
     const frequency = element('p');
-    frequency.append(element('span', '実行頻度'), element('span', row.frequency));
+    frequency.append(element('span', row.waiting ? '起動方式' : '実行頻度'), element('span', row.frequency));
     info.append(frequency);
   }
   if (tracked) progressView(row.progress, summary, info);
@@ -869,7 +869,8 @@ function arrangePins(list) {
   if (fold) {
     const count = fold.grid.childElementCount;
     fold.section.hidden = !count;
-    fold.toggle.replaceChildren('定期実行 '+count,icon('chev'));
+    const receivesMail = [...fold.grid.children].some(item => item.mailTriggered);
+    fold.toggle.replaceChildren((receivesMail ? '定期・受信時の実行 ' : '定期実行 ')+count,icon('chev'));
     positionCards(fold.grid);
   }
   positionCards(list);
@@ -1471,7 +1472,7 @@ function showDashboard(input) {
         addPin(list,item,row);
         list.append(item);
       }
-      if (key === 'all' && rows.some(row=>row.recurring)) {
+      if (key === 'all' && rows.some(row=>row.recurring || row.waiting)) {
         const section = element('details'), toggle = element('summary'), grid = element('ul');
         section.className = 'routine';
         section.append(toggle,grid);
@@ -1492,7 +1493,8 @@ function showDashboard(input) {
         const heading = expense ? ('billingCheckedAt' in row ? '課金' : '通販') : row.title;
         const item = card(row,heading,expense);
         item.spending = expense;
-        item.routine = row.recurring && !row.review && row.state !== 'failed' && !row.progress?.visible &&
+        item.mailTriggered = row.waiting;
+        item.routine = (row.recurring || row.waiting) && !row.cancelled && !row.review && row.state !== 'failed' && !row.progress?.visible &&
           !row.monthly && !row.memos?.length && !Number.isSafeInteger(row.order);
         targets.set(row,item);
         addPin(list, item, row);

@@ -133,6 +133,35 @@ def check_task_tools(browser,address,source):
     page.evaluate('data=>showDashboard({...data,tasks:null})',fixture)
     assert '取得できません' in page.locator('#regularStatus').inner_text()
     assert page.locator('#refresh').is_visible()
+    for width in (320,375,390,1280):
+        page.set_viewport_size({'width':width,'height':844})
+        page.evaluate('''data=>{
+            const mail={title:'架空の受信処理',frequency:'Gmail受信時',waiting:true,state:'ok',label:'正常',key:'c'.repeat(64)};
+            showDashboard({...data,tasks:[mail,{...data.tasks[2],recurring:true},data.tasks[1],data.tasks[0]]});
+        }''',fixture)
+        fold=page.locator('.routine')
+        toggle=fold.locator(':scope > summary')
+        assert toggle.inner_text().strip()=='定期・受信時の実行 2'
+        assert not fold.locator('h3').first.is_visible()
+        assert page.locator('#tasks > ul h3').all_text_contents()==['架空の予定','架空の要対応']
+        assert page.locator('#tasks h3').count()==4
+        toggle.tap()
+        mail=fold.locator('li').filter(has_text='架空の受信処理')
+        mail.locator('summary').tap()
+        assert '起動方式' in mail.inner_text() and 'Gmail受信時' in mail.inner_text()
+        assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
+        mail.locator('.pin').tap()
+        assert toggle.inner_text().strip()=='定期実行 1'
+        assert page.locator('#tasks > ul h3').first.inner_text()=='架空の受信処理'
+        page.locator('#tasks > ul .pin').first.tap()
+        assert mail.is_visible() and page.locator('#tasks h3').count()==4
+        choose_filter(page,'waiting')
+        assert fold.count()==0 and page.locator('#tasks > ul h3').count()==2
+        choose_filter(page,'all')
+        assert not mail.is_visible()
+        page.evaluate("data=>showDashboard({...data,tasks:[{...data.tasks[2],frequency:'メール受信',waiting:true}]})",fixture)
+        assert toggle.inner_text().strip()=='定期・受信時の実行 1'
+        print('PASS mail fold',width)
     ctx.close()
 
 
