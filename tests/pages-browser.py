@@ -353,6 +353,38 @@ def check_highlights(page):
     assert changes.count() == 0
     page.evaluate('localStorage.removeItem(comparisonKey)')
 
+def check_disclosure_motion(page):
+    for width in (320,390,1280):
+        page.set_viewport_size({'width':width,'height':844})
+        for reduced in (False,True):
+            page.emulate_media(reduced_motion='reduce' if reduced else 'no-preference')
+            page.evaluate('''data=>{
+                data.tasks[2].recurring=true;
+                data.tasks[3].monthly=[];
+                data.personal=[{id:'demo',title:'架空の用事',state:'返信待ち',memo:'架空の内容'}];
+                showDashboard(data);
+            }''',fixture)
+            for selector in ('#spending details','.manual details','#tasks > ul > li:not(.manual) > details',
+                             '.routine','.routine li > details','.completed'):
+                d=page.locator(selector).first
+                summary=d.locator(':scope > summary')
+                summary.focus()
+                summary.press('Enter')
+                assert d.evaluate('el=>el.open') and summary.evaluate('s=>document.activeElement===s')
+                motion=d.evaluate('''el=>{
+                    const body=getComputedStyle(el.children[1]);
+                    return [body.animationName,body.animationDuration,
+                        getComputedStyle(el.querySelector('summary .chev')).transitionDuration];
+                }''')
+                assert motion==(['none','0s','0s'] if reduced else ['revealDetails','0.19s','0.19s']), (selector,motion)
+                if selector!='.routine':
+                    summary.press('Space')
+                    assert not d.evaluate('el=>el.open')
+            assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
+        print('PASS disclosure motion and reduced motion',width)
+    page.emulate_media(reduced_motion='no-preference')
+
+
 def check_related(page):
     check_highlights(page)
     check_memos(page)
@@ -1284,6 +1316,7 @@ with sync_playwright() as playwright:
         check_pins(desktop)
     check_related(desktop)
     check_card_grid(desktop)
+    check_disclosure_motion(desktop)
     desktop.close()
     for width in (320, 390, 430):
         for account in ('unconfigured', 'signed-out', 'different', 'owner'):
