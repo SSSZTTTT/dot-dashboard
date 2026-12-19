@@ -1,0 +1,247 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<meta name="theme-color" content="#102d49">
+<title>さっぽろ雪まつり｜まち歩きマップ</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="anonymous">
+<script defer src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin="anonymous"></script>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:light;--ink:#102d49;--muted:#486278;--line:#d1dfeb;--sky:#eef5fa;--blue:#1e5c9b;--food:#9b422b;--stay:#6f457d}
+body{margin:0;background:var(--sky);color:var(--ink);font:16px/1.5 system-ui,-apple-system,sans-serif}
+header{background:#102d49;color:#fff}
+.wrap{width:min(1100px,100%);padding:0 16px;margin:auto}
+.hero{padding:18px 0 21px;display:grid;gap:5px}
+.hero a{color:#c7e6ff;width:fit-content;font-size:.875rem}
+.hero h1{font-size:clamp(1.45rem,5vw,2.2rem);line-height:1.23;margin:4px 0}
+.hero p{margin:0;color:#e1f0fc}
+.bar{display:flex;gap:6px;flex-wrap:wrap;align-items:center;padding:12px 0}
+button{font:inherit;color:inherit;cursor:pointer}
+.bar button,.reset{font-size:.92rem;font-weight:650;padding:8px 13px;min-height:44px;border:1px solid var(--line);border-radius:100px;background:#fff}
+.bar [aria-pressed="true"]{color:#fff;background:var(--ink);border-color:var(--ink)}
+.count{font-size:.875rem;color:var(--muted);margin-left:auto}
+.grid{display:grid;gap:14px}
+.mapbox{position:relative;background:#e2edf4;border:1px solid var(--line);border-radius:16px;overflow:hidden;isolation:isolate}
+#map{height:clamp(270px,44dvh,450px);z-index:0}
+.reset{position:absolute;z-index:500;top:9px;right:9px;border-radius:8px;box-shadow:0 2px 6px #102d4930}
+#map-help{position:absolute;pointer-events:none;bottom:22px;right:12px;z-index:400;background:#fff;color:var(--muted);font-size:.875rem;border-radius:7px;padding:4px 8px;margin:0}
+.list{display:grid;gap:8px;align-content:start}
+.card{background:white;border:1px solid var(--line);border-radius:12px;padding:10px 12px;min-width:0}
+.card.active{border-color:#1e5c9b;box-shadow:inset 3px 0 #1e5c9b}
+.place-heading{margin:0;font-size:1rem}
+.place{border:0;background:none;text-align:left;font-weight:720;padding:0;display:flex;gap:8px;align-items:center;min-height:44px;width:100%}
+.address{margin:0;color:var(--muted);font-size:.92rem}
+.actions{display:flex;gap:12px;flex-wrap:wrap}
+.actions a{display:inline-flex;align-items:center;min-height:44px;font-size:.92rem;color:#194d80;font-weight:650}
+.badge,.pin{display:grid;place-items:center;flex-shrink:0;background:var(--blue);color:#fff;border-radius:50%;font-size:.875rem;font-weight:750;width:27px;height:27px}
+.food{background:var(--food)} .stay{background:var(--stay)}
+.leaflet-marker-icon.pin{display:grid;border:2px solid #fff;box-shadow:0 2px 6px #102d4975}
+.leaflet-popup-content{font-size:.95rem}
+.leaflet-popup-content p{margin:4px 0}
+.leaflet-container a{color:#174c80}
+:focus-visible{outline:3px solid #1867c0;outline-offset:2px}
+[hidden]{display:none!important}
+footer{margin:17px 0 28px;color:var(--muted);font-size:.875rem}
+@media(min-width:770px){.grid{grid-template-columns:minmax(0,1.55fr) minmax(0,1fr);align-items:start}.mapbox{position:sticky;top:12px}#map{height:clamp(400px,68dvh,660px)}}
+</style>
+</head>
+<body>
+<header><div class="wrap"><div class="hero">
+<a href="../">Dot ダッシュボード</a>
+<h1>さっぽろ雪まつり｜まち歩きマップ</h1>
+<p>大通・すすきのの会場と、近くの食事スポット。</p>
+</div></div></header>
+<main class="wrap">
+<div class="bar" aria-label="スポットの種類">
+<button type="button" data-filter="all" aria-pressed="true">すべて</button>
+<button type="button" data-filter="event" aria-pressed="false">会場</button>
+<button type="button" data-filter="food" aria-pressed="false">食事</button>
+<button type="button" data-filter="stay" aria-pressed="false">宿</button>
+<output class="count" id="count" aria-live="polite"></output>
+</div>
+<div class="grid">
+<section class="mapbox" aria-label="スポット地図">
+<div id="map" role="region" aria-label="大通とすすきの周辺の地図"></div>
+<button class="reset" id="reset" type="button" hidden>全体に戻す</button>
+<p id="map-help">地図が表示されない場合は一覧から開けます。</p>
+</section>
+<section class="list" id="list" aria-label="行き先一覧"></section>
+</div>
+<noscript>地図と一覧の表示には JavaScript が必要です。<a href="https://www.snowfes.com/">雪まつり公式サイト</a>から会場情報を確認できます。</noscript>
+<footer>ピンは施設の位置や会場の目印です。最新の開催内容・営業時間は各公式サイトでご確認ください。</footer>
+</main>
+<script>
+document.addEventListener('DOMContentLoaded',()=>{
+  // All places are public. Do not add reservation details or a personal itinerary.
+  const places=[
+  {
+    "id": "odori",
+    "kind": "event",
+    "name": "大通会場・4丁目 STV広場",
+    "address": "札幌市中央区大通西4丁目",
+    "point": [
+      43.060392,
+      141.351422
+    ],
+    "url": "https://www.snowfes.com/sites/odori/"
+  },
+  {
+    "id": "susukino",
+    "kind": "event",
+    "name": "すすきのアイスワールド（北側入口）",
+    "address": "札幌駅前通 南4条通〜南7条通",
+    "query": "すすきの交差点",
+    "point": [
+      43.05571,
+      141.35317
+    ],
+    "url": "https://www.snowfes.com/sites/susukino/"
+  },
+  {
+    "id": "hanamaru",
+    "kind": "food",
+    "name": "回転寿司 根室花まる ココノススキノ店",
+    "address": "札幌市中央区南4条西4丁目1-1 地下1階",
+    "point": [
+      43.055144,
+      141.352576
+    ],
+    "url": "https://www.sushi-hanamaru.com/store/details/cocono.html"
+  },
+  {
+    "id": "itadakimasu",
+    "kind": "food",
+    "name": "ジンギスカン 羊飼いの店 いただきます。",
+    "address": "札幌市中央区南5条西5丁目1-6",
+    "point": [
+      43.05395794,
+      141.35200605
+    ],
+    "url": "https://xn--u8jf3af20ad.net/"
+  },
+  {
+    "id": "hotei",
+    "kind": "food",
+    "name": "中国料理 布袋 本店",
+    "address": "札幌市中央区南1条西9丁目5-1 札幌L19ビル1階",
+    "point": [
+      43.0579237,
+      141.343825
+    ],
+    "url": "https://zangihoteigroup.com/other1/"
+  },
+  {
+    "id": "tetsuya",
+    "kind": "food",
+    "name": "らーめんてつや 南7条本店",
+    "address": "札幌市中央区南7条西12丁目2-19",
+    "point": [
+      43.0504872,
+      141.3391197
+    ],
+    "url": "https://tetsuya-noodles.com/shop.php"
+  },
+  {
+    "id": "toguchi",
+    "kind": "food",
+    "name": "らー麺とぐち すすきの本店",
+    "address": "札幌市中央区南4条西4丁目 MYプラザビル1階",
+    "point": [
+      43.05581,
+      141.35183
+    ],
+    "url": "https://toguchi-sapporo.com/free/susukino"
+  },
+  {
+    "id": "shingen",
+    "kind": "food",
+    "name": "らーめん信玄 南6条店",
+    "address": "札幌市中央区南6条西8丁目8-2",
+    "point": [
+      43.052155,
+      141.3474503
+    ],
+    "url": "https://www.susukino.gr.jp/tabe-dokoro/shop-detail.php?sid=86",
+    "label": "店舗案内"
+  },
+  {
+    "id": "gardens",
+    "kind": "stay",
+    "name": "ガーデンズキャビン",
+    "address": "札幌市中央区南1条西4丁目4-1",
+    "point": [
+      43.0586396,
+      141.35185944
+    ],
+    "url": "https://www.gardenscabin.com/"
+  }
+];
+  const list=document.getElementById('list'), count=document.getElementById('count');
+  const reset=document.getElementById('reset'), help=document.getElementById('map-help');
+  const filters=[...document.querySelectorAll('[data-filter]')];
+  const cards=new Map(),markers=new Map();
+  let map, visible=places;
+  const el=(tag,cls,txt)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(txt)n.textContent=txt;return n;};
+  const link=(text,url)=>{const n=el('a','',text);n.href=url;return n;};
+  const gmaps=p=>'https://www.google.com/maps/search/?api=1&query='+encodeURIComponent('札幌 '+(p.query||p.name)+' '+p.address);
+  function locationLinks(p){
+    const n=el('div','actions');n.append(link('Google マップ',gmaps(p)),link(p.label||'公式サイト',p.url));return n;
+  }
+  function select(p){for(const [id,c] of cards)c.classList.toggle('active',id===p.id);}
+  function fit(){
+    if(!map||visible.length===0)return;
+    map.fitBounds(visible.map(p=>p.point),{padding:[28,28],maxZoom:16,animate:false});
+  }
+  for(const [i,p] of places.entries()){
+    const n=el('article','card'), h=el('h2','place-heading'), b=el('button','place');
+    b.type='button'; b.append(el('span','badge '+p.kind,''+(i+1)),el('span','',p.name));
+    b.addEventListener('click',()=>{
+      if(!map){location.href=gmaps(p);return;}
+      select(p);map.setView(p.point,Math.max(map.getZoom(),16),{animate:false});markers.get(p.id).openPopup();
+      if(matchMedia('(max-width:769px)').matches)document.querySelector('.mapbox').scrollIntoView({block:'nearest'});
+    });
+    h.append(b); n.append(h,el('p','address',p.address),locationLinks(p));list.append(n);cards.set(p.id,n);
+  }
+  function apply(k){
+    visible=places.filter(p=>k==='all'||p.kind===k);
+    const showing=new Set(visible.map(p=>p.id));
+    for(const p of places){
+      const c=cards.get(p.id);c.hidden=!showing.has(p.id);c.classList.remove('active');
+      if(map){const m=markers.get(p.id);if(showing.has(p.id)){if(!map.hasLayer(m))m.addTo(map);}else m.remove();}
+    }
+    for(const b of filters)b.setAttribute('aria-pressed',String(b.dataset.filter===k));
+    count.value=visible.length+'件';
+    if(map)map.closePopup();
+    fit();
+  }
+  for(const b of filters)b.addEventListener('click',()=>apply(b.dataset.filter));
+  if(window.L){
+    try{
+      const instance=L.map('map',{scrollWheelZoom:false,maxZoom:19,attributionControl:false});
+      L.control.attribution({prefix:false}).addTo(instance);
+      let loaded=false;
+      const layer=L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'});
+      layer.on('tileload',()=>{loaded=true;help.hidden=true;});
+      layer.on('tileerror',()=>{if(!loaded){help.textContent='背景地図を取得できません。ピンと一覧は使えます。';help.hidden=false;}});
+      layer.addTo(instance);
+      for(const [i,p] of places.entries()){
+        const num=String(i+1);
+        const marker=L.marker(p.point,{icon:L.divIcon({className:'pin '+p.kind,html:num,iconSize:[30,30],iconAnchor:[15,15],popupAnchor:[0,-14]}),title:p.name,alt:p.name});
+        marker.on('add',()=>marker.getElement()?.setAttribute('aria-label',p.name));
+        const popup=el('div');popup.append(el('strong','',p.name),el('p','address',p.address),locationLinks(p));
+        marker.bindPopup(popup);marker.on('popupopen',()=>select(p));markers.set(p.id,marker);
+      }
+      map=instance;reset.hidden=false;
+      reset.addEventListener('click',()=>apply('all'));
+      help.hidden=true;
+    }catch(e){reset.hidden=true;help.hidden=false;map=undefined;}
+  }
+  apply('all');
+});
+</script>
+</body>
+</html>
+
