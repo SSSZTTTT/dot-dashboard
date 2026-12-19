@@ -50,6 +50,9 @@ button{font:inherit;color:inherit;cursor:pointer}
 .station{background:var(--route);border:2px solid white;border-radius:50%;box-shadow:0 1px 4px #102d4975}
 .station span{position:absolute;left:50%;transform:translateX(-50%);bottom:17px;background:white;border:2px solid var(--route);border-radius:7px;padding:3px 6px;white-space:nowrap;color:var(--ink);font:bold 13px/1.3 system-ui;box-shadow:0 1px 5px #102d4930}
 .station.south span{bottom:auto;top:17px}
+.station.overview-sc02 span{transform:translateX(-85%)}
+.station.overview-sc23 span{bottom:auto;left:32px;top:50%;transform:translateY(-50%)}
+.station.overview-sc23:before{content:"";position:absolute;left:12px;top:5px;width:20px;height:2px;background:var(--route)}
 .station b{background:var(--route);color:white;border-radius:4px;padding:1px 4px;margin-right:4px}
 #station-detail{background:white;padding:10px 12px;font-size:.92rem}
 #station-detail p{margin:3px 0}
@@ -404,10 +407,16 @@ document.addEventListener('DOMContentLoaded',()=>{
     updateStations();
   }
   function updateStations(){
+    const shown=new Set();
     for(const [p,m] of stations){
-      const active=!stationDetail.hidden && cards.get(p.id).classList.contains('active');
-      if(map.getZoom()>=14 && visible.includes(p) && (active || (!p.stop && stationDetail.hidden)))m.addTo(map);
-      else m.remove();
+      const code=p.station[0];
+      const eligible=stationDetail.hidden || cards.get(p.id).classList.contains('active');
+      if(map.getZoom()>=14 && visible.includes(p) && eligible && !shown.has(code)){
+        shown.add(code);
+        m.addTo(map);
+        m.getElement().classList.toggle('overview-sc02',stationDetail.hidden && code==='SC02');
+        m.getElement().classList.toggle('overview-sc23',stationDetail.hidden && code==='SC23');
+      }else m.remove();
     }
   }
   function showStation(p){
