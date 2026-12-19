@@ -120,15 +120,7 @@ summary.has-balance{padding-block:9px}
 details[open]>summary .chev{transform:rotate(180deg)}
 @media (prefers-reduced-motion:no-preference){
   :is(#tasks,.recent-layout) details[data-closing]>summary .chev{transform:rotate(0)}
-  /* Reveal the content without resizing the measured card grid each frame. */
-  @keyframes revealDetails{
-    from{opacity:.35;transform:translateY(-5px);clip-path:inset(0 0 100%)}
-    to{opacity:1;transform:translateY(0);clip-path:inset(0)}
-  }
-  :is(#tasks,.recent-layout) details[open]>:not(summary,[hidden]){
-    animation:revealDetails 190ms cubic-bezier(.2,.7,.25,1);
-  }
-  :is(#tasks,.recent-layout) details>summary .chev{transition:transform 190ms ease-out}
+  :is(#tasks,.recent-layout) details>summary .chev{transition:transform 280ms ease-in-out}
 }
 :is(.completed,.routine){margin-top:16px;background:transparent;padding:0 8px}
 :is(.completed,.routine)>summary{display:flex;align-items:center;justify-content:space-between;color:var(--sub);font-size:13px;font-weight:600;margin:0 -8px}

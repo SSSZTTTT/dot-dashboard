@@ -640,6 +640,7 @@ function runTimeline(row, tracked, finished) {
   }
   return timeline;
 }
+const foldTiming = {duration:280, fill:'both', easing:'ease-in-out'};
 // Measure spending cards only at the endpoints. Move the second card below
 // the first before widening either one, so their rectangles never intersect.
 function toggleSpending(grid, target) {
@@ -673,17 +674,16 @@ function toggleSpending(grid, target) {
   frames.push(after);
   grid.style.setProperty('--detail-width',bounds.width-2+'px');
   grid.classList.add('moving');
-  const timing = {duration:frames.length===3 ? 280 : 190,fill:'both',easing:'ease-in-out'};
   const keyframes = read=>frames.map((frame,i)=>({
     offset:i===0 ? 0 : i===frames.length-1 ? 1 : paired ? .68 : .32, ...read(frame)
   }));
   const animations = slots.map((slot,i)=>slot.animate(keyframes(frame=>{
     const {left,top,width,height}=frame[i];
     return {left:left+'px',top:top+'px',width:width+'px',height:height+'px'};
-  }),timing));
+  }),foldTiming));
   const layout = grid.animate(keyframes(frame=>({
     height:Math.max(...frame.map(r=>r.top+r.height))+'px'
-  })),timing);
+  })),foldTiming);
   function finish(commit=true) {
     if (grid.endMotion !== finish) return;
     delete grid.endMotion;
@@ -705,10 +705,10 @@ document.addEventListener('click',event=>{
 },true);
 
 // Keep native details open until the last frame, including the spending grid.
-const closingDetails = new WeakMap();
+const foldAnimations = new WeakMap();
 function revealTarget(details) {
   details.closest('#spending ul')?.endMotion?.();
-  closingDetails.get(details)?.cancel();
+  foldAnimations.get(details)?.cancel();
   details.open = true;
 }
 document.addEventListener('click', event => {
@@ -717,7 +717,7 @@ document.addEventListener('click', event => {
   if (!details || event.defaultPrevented || !details.animate ||
       event.target.closest('a,button,input,select,textarea')) return;
   const grid = details.closest('#spending ul');
-  const previous = closingDetails.get(details);
+  const previous = foldAnimations.get(details);
   if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
     grid?.endMotion?.();
     previous?.cancel();
@@ -728,26 +728,30 @@ document.addEventListener('click', event => {
     toggleSpending(grid,details);
     return;
   }
-  if (!details.open) return;
   event.preventDefault();
   if (previous) {
     previous.reverse();
     details.toggleAttribute('data-closing');
     return;
   }
-  const start = details.offsetHeight;
-  const end = summary.offsetHeight + start - details.clientHeight;
-  if (start <= end) {
-    details.open = false;
+  const opening = !details.open;
+  const start = details.getBoundingClientRect().height;
+  // Measure the natural destination synchronously, before the next paint.
+  if (opening) details.open = true;
+  const end = opening ? details.getBoundingClientRect().height :
+    summary.getBoundingClientRect().height + details.offsetHeight - details.clientHeight;
+  if (Math.abs(start-end)<1) {
+    details.open = opening;
     return;
   }
-  const animation = details.animate([{height:start+'px'}, {height:end+'px'}],
-    {duration:190, easing:'cubic-bezier(.35,0,.25,1)', fill:'both'});
-  closingDetails.set(details,animation);
-  details.setAttribute('data-closing','');
+  const animation = details.animate([{height:start+'px'}, {height:end+'px'}],foldTiming);
+  foldAnimations.set(details,animation);
+  details.setAttribute('data-folding','');
+  details.toggleAttribute('data-closing',!opening);
   function clearAnimation() {
-    if (closingDetails.get(details) !== animation) return;
-    closingDetails.delete(details);
+    if (foldAnimations.get(details) !== animation) return;
+    foldAnimations.delete(details);
+    details.removeAttribute('data-folding');
     details.removeAttribute('data-closing');
     animation.oncancel = animation.onfinish = null;
     animation.cancel();

@@ -28,7 +28,7 @@ fixture = {
 }
 
 def settle_folds(page):
-    page.wait_for_function("!document.querySelector('details[data-closing],#spending .moving')")
+    page.wait_for_function("!document.querySelector('details[data-folding],#spending .moving')")
 
 def choose_filter(page,key):
     picker=page.locator('#filterSelect')
@@ -179,6 +179,7 @@ def check_task_tools(browser,address,source):
             else:
                 assert left['y']==right['y'] and left['x']<right['x']
         # Open shopping first, sample both directions and reverse mid-flight.
+        paths=[]
         for opening in (True,False):
             samples=group.evaluate('''section=>{
                 const grid=section.querySelector('ul'), cards=[...grid.children];
@@ -186,7 +187,7 @@ def check_task_tools(browser,address,source):
                 button.click();
                 const animations=[grid,...cards].map(el=>el.getAnimations()[0]);
                 animations.forEach(a=>a.pause());
-                const results=[0,40,80,120,160,200,240,279].map(ms=>{
+                const results=[0,40,80,120,160,200,240,280].map(ms=>{
                     animations.forEach(a=>a.currentTime=ms);
                     const [a,b]=cards.map(c=>c.getBoundingClientRect());
                     return [a.right<=b.left+1 || a.bottom<=b.top+1,
@@ -196,11 +197,13 @@ def check_task_tools(browser,address,source):
                 animations.forEach(a=>a.play());
                 return results;
             }''')
+            paths.append(samples)
             assert all(all(r[:3]) for r in samples),samples
             assert any(min(samples[0][3],samples[-1][3])<r[3]<max(samples[0][3],samples[-1][3]) and
                        min(samples[0][4],samples[-1][4])<r[4]<max(samples[0][4],samples[-1][4]) for r in samples),samples
             settle_folds(page)
             assert spend.last.locator('details').evaluate('d=>d.open')==opening
+        assert all(abs(a-b)<1 for f,r in zip(paths[0],reversed(paths[1])) for a,b in zip(f[3:],r[3:])),paths
         group.evaluate('''section=>{
             const [a,b]=section.querySelectorAll('summary');
             b.click(); b.click(); a.click(); b.click(); a.click();
@@ -418,23 +421,67 @@ def check_disclosure_motion(page):
                 d=page.locator(selector).first
                 summary=d.locator(':scope > summary')
                 summary.focus()
-                summary.press('Enter')
-                assert d.evaluate('el=>el.open') and summary.evaluate('s=>document.activeElement===s')
-                motion=d.evaluate('''el=>{
-                    const body=getComputedStyle(el.children[1]);
-                    return [body.animationName,body.animationDuration,
-                        getComputedStyle(el.querySelector('summary .chev')).transitionDuration];
-                }''')
-                assert motion==(['none','0s','0s'] if reduced else ['revealDetails','0.19s','0.19s']), (selector,motion)
-                if selector!='.routine':
-                    summary.press('Space')
-                    if not reduced:
+                samples=[]
+                for key in ('Enter','Space'):
+                    before=d.bounding_box()['height']
+                    summary.press(key)
+                    assert summary.evaluate('s=>document.activeElement===s')
+                    if reduced:
+                        assert not d.evaluate('el=>el.getAnimations().length')
+                    else:
+                        heights=d.evaluate('''el=>{
+                            const a=el.getAnimations().find(a=>a.effect.getKeyframes()[0].height);
+                            if (!a || a.effect.getTiming().duration!==280) throw Error('Missing height motion');
+                            a.pause();
+                            const samples=[0,70,140,210,280].map(t=>{
+                                a.currentTime=t;
+                                return el.getBoundingClientRect().height;
+                            });
+                            a.finish();
+                            return samples;
+                        }''')
                         settle_folds(page)
-                    assert not d.evaluate('el=>el.open') and summary.evaluate('s=>document.activeElement===s')
+                        assert abs(before-heights[0])<1 and abs(d.bounding_box()['height']-heights[-1])<1,heights
+                        samples.append(heights)
+                    assert d.evaluate('el=>el.open')==(key=='Enter')
+                if not reduced:
+                    up,down=samples
+                    assert all(a<b for a,b in zip(up,up[1:])),samples
+                    assert all(abs(a-b)<1 for a,b in zip(up,reversed(down))),samples
+                    if 'not(.manual)' in selector:
+                        print(width,'Dot px',up,down)
+                if selector=='.routine':
+                    summary.press('Enter')
+                    settle_folds(page)
             if not reduced:
+                real=page.locator('.manual details').first.evaluate('''async d=>{
+                    const result=[];
+                    for(let n=0;n<2;n++){
+                        const s=d.querySelector('summary'), start=d.offsetHeight;
+                        const t=performance.now();
+                        s.click();
+                        const heights=[];
+                        while(d.hasAttribute('data-folding')){
+                            await new Promise(requestAnimationFrame);
+                            heights.push(d.offsetHeight);
+                        }
+                        const end=d.offsetHeight;
+                        result.push([Math.round(performance.now()-t),start,end,
+                            heights.filter(h=>h>Math.min(start,end)&&h<Math.max(start,end)).length]);
+                    }
+                    return result;
+                }''')
+                print(width,'manual elapsed/start/end/intermediate frames',real)
+                assert all(row[3]>0 for row in real),real
+                page.evaluate('''()=>{
+                    const s=document.querySelector('.manual summary');
+                    s.click(); s.click();
+                }''')
+                settle_folds(page)
+                assert not page.locator('.manual details[open]').count()
                 result=page.evaluate('''()=>{
                     const d=document.querySelector('#spending details'), s=d.querySelector('summary');
-                    s.click();
+                    d.open=true;
                     const start=d.offsetHeight;
                     s.click();
                     const a=d.getAnimations().find(a=>a.effect.getKeyframes()[0].height);
@@ -724,6 +771,7 @@ def check_card_grid(page):
     names = rows.locator('h3').all_text_contents()
 
     def boxes():
+        settle_folds(page)
         page.evaluate('() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done())))')
         assert page.evaluate('document.documentElement.scrollWidth === innerWidth')
         assert rows.locator('h3').all_text_contents() == names
