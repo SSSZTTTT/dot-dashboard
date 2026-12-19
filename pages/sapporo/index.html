@@ -32,6 +32,10 @@ button{font:inherit;color:inherit;cursor:pointer}
 #location-status:empty{display:none}
 #map-help{position:absolute;pointer-events:none;bottom:22px;right:12px;z-index:400;background:#fff;color:var(--muted);font-size:.875rem;border-radius:7px;padding:4px 8px;margin:0}
 .list{display:grid;gap:8px;align-content:start}
+.sort{display:flex;align-items:center;justify-content:space-between;font-size:.92rem;color:var(--muted)}
+.sort select{font:inherit;font-weight:650;color:var(--ink);background:white;border:1px solid var(--line);border-radius:10px;padding:0 12px;min-height:44px}
+.distance{color:#175b9d;font-size:.9rem;font-weight:700}
+.distance:not(:empty){display:block;margin-bottom:4px}
 .card{background:white;border:1px solid var(--line);border-radius:12px;padding:10px 12px;min-width:0}
 .card.active{border-color:#1e5c9b;box-shadow:inset 3px 0 #1e5c9b}
 .place-heading{margin:0;font-size:1rem}
@@ -77,7 +81,11 @@ footer{margin:17px 0 28px;color:var(--muted);font-size:.875rem}
 <p id="location-status" role="status"></p>
 <p id="map-help">地図が表示されない場合は一覧から開けます。</p>
 </section>
-<section class="list" id="list" aria-label="行き先一覧"></section>
+<section class="list" id="list" aria-label="行き先一覧">
+<label class="sort" hidden>並び順
+<select id="sort"><option value="original">元の順</option><option value="nearest">近い順</option></select>
+</label>
+</section>
 </div>
 <noscript>地図と一覧の表示には JavaScript が必要です。<a href="https://www.snowfes.com/">雪まつり公式サイト</a>から会場情報を確認できます。</noscript>
 <footer>ピンは施設の位置や会場の目印です。最新の開催内容・営業時間は各公式サイトでご確認ください。徒歩時間は目安です。積雪・凍結時は余裕を持って移動してください。</footer>
@@ -278,15 +286,17 @@ document.addEventListener('DOMContentLoaded',()=>{
   const actions=document.querySelector('.map-actions'), locate=document.getElementById('locate');
   const locationStatus=document.getElementById('location-status');
   let positionLayer, requestId=0;
-  function clearLocation(){
+  function clearLocation(keepSort=false){
     requestId++;
     locate.disabled=false;
     locationStatus.textContent='';
     positionLayer?.remove();
     positionLayer=null;
+    if(!keepSort)sort.value='original';
+    updateDistances(null);
   }
   function showLocation(){
-    clearLocation();
+    clearLocation(true);
     const id=requestId;
     if(!navigator.geolocation){
       locationStatus.textContent='このブラウザでは現在地を取得できません。';
@@ -298,6 +308,7 @@ document.addEventListener('DOMContentLoaded',()=>{
       if(id!==requestId)return;
       locate.disabled=false;
       const point=[coords.latitude,coords.longitude];
+      updateDistances(point);
       const area=L.circle(point,{radius:coords.accuracy,color:'#1671de',weight:1,fillOpacity:.12,interactive:false});
       const dot=L.circleMarker(point,{pane:'location',radius:8,color:'white',weight:3,fillColor:'#1671de',fillOpacity:1,interactive:false});
       positionLayer=L.layerGroup([area,dot]).addTo(map);
@@ -314,6 +325,30 @@ document.addEventListener('DOMContentLoaded',()=>{
   }
   const filters=[...document.querySelectorAll('[data-filter]')];
   const cards=new Map(),markers=new Map();
+  const sort=document.getElementById('sort'), distances=new Map();
+  function orderCards(){
+    const ordered=[...places];
+    if(distances.size && sort.value==='nearest'){
+      ordered.sort((a,b)=>distances.get(a.id)-distances.get(b.id));
+    }
+    for(const p of ordered)list.append(cards.get(p.id));
+  }
+  function updateDistances(origin){
+    distances.clear();
+    for(const p of places){
+      let label='';
+      if(origin){
+        const meters=map.distance(origin,p.point);
+        distances.set(p.id,meters);
+        label='現在地から直線で約'+(meters<1000?Math.round(meters)+'m':(meters/1000).toFixed(1)+'km');
+      }
+      cards.get(p.id).querySelector('.distance').textContent=label;
+      markers.get(p.id).getPopup().getContent().querySelector('.distance').textContent=label;
+    }
+    sort.parentElement.hidden=!origin;
+    orderCards();
+  }
+  sort.addEventListener('change',orderCards);
   let map, visible=places;
   const el=(tag,cls,txt)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(txt)n.textContent=txt;return n;};
   const link=(text,url)=>{const n=el('a','',text);n.href=url;return n;};
@@ -336,7 +371,7 @@ document.addEventListener('DOMContentLoaded',()=>{
       select(p);map.setView(p.point,Math.max(map.getZoom(),16),{animate:false});markers.get(p.id).openPopup();
       if(matchMedia('(max-width:769px)').matches)document.querySelector('.mapbox').scrollIntoView({block:'nearest'});
     });
-    h.append(b); n.append(h,el('p','address',p.address),...accessLine(p),locationLinks(p));list.append(n);cards.set(p.id,n);
+    h.append(b); n.append(h,el('span','distance'),el('p','address',p.address),...accessLine(p),locationLinks(p));list.append(n);cards.set(p.id,n);
   }
   function apply(k){
     visible=places.filter(p=>k==='all'||p.kind===k);
@@ -364,7 +399,7 @@ document.addEventListener('DOMContentLoaded',()=>{
         const num=String(i+1);
         const marker=L.marker(p.point,{icon:L.divIcon({className:'pin '+p.kind,html:num,iconSize:[30,30],iconAnchor:[15,15],popupAnchor:[0,-14]}),title:p.name,alt:p.name});
         marker.on('add',()=>marker.getElement()?.setAttribute('aria-label',p.name));
-        const popup=el('div');popup.append(el('strong','',p.name),el('p','address',p.address),...accessLine(p),locationLinks(p));
+        const popup=el('div');popup.append(el('strong','',p.name),el('span','distance'),el('p','address',p.address),...accessLine(p),locationLinks(p));
         marker.bindPopup(popup);marker.on('popupopen',()=>select(p));markers.set(p.id,marker);
       }
       map=instance;
