@@ -640,22 +640,95 @@ function runTimeline(row, tracked, finished) {
   }
   return timeline;
 }
+// Measure spending cards only at the endpoints. Move the second card below
+// the first before widening either one, so their rectangles never intersect.
+function toggleSpending(grid, target) {
+  const slots = [...grid.children];
+  const cards = slots.map(slot=>slot.firstElementChild);
+  const bounds = grid.getBoundingClientRect();
+  const gap = parseFloat(getComputedStyle(grid).rowGap);
+  function measure() {
+    return slots.map(slot=>{
+      const r = slot.getBoundingClientRect();
+      return {left:r.left-bounds.left, top:r.top-bounds.top, width:r.width, height:r.height};
+    });
+  }
+  const before = measure();
+  grid.endMotion?.(false);
+  target.toggleAttribute('data-closing',target.open && !target.hasAttribute('data-closing'));
+  target.open = true;
+  const paired = cards.every(d=>!d.open || d.hasAttribute('data-closing'));
+  grid.classList.toggle('paired',paired);
+  grid.classList.add('measuring');
+  const after = measure();
+  grid.classList.remove('measuring','paired');
+
+  // On a repeated tap restart at the actual intermediate rectangles.
+  const frames = [before];
+  const narrow = paired ? after : before;
+  const wide = paired ? before : after;
+  if (narrow[1].top < narrow[0].height && wide[1].left < wide[0].width) {
+    frames.push([narrow[0],{...narrow[1],top:narrow[0].height+gap}]);
+  }
+  frames.push(after);
+  grid.style.setProperty('--detail-width',bounds.width-2+'px');
+  grid.classList.add('moving');
+  const timing = {duration:frames.length===3 ? 280 : 190,fill:'both',easing:'ease-in-out'};
+  const keyframes = read=>frames.map((frame,i)=>({
+    offset:i===0 ? 0 : i===frames.length-1 ? 1 : paired ? .68 : .32, ...read(frame)
+  }));
+  const animations = slots.map((slot,i)=>slot.animate(keyframes(frame=>{
+    const {left,top,width,height}=frame[i];
+    return {left:left+'px',top:top+'px',width:width+'px',height:height+'px'};
+  }),timing));
+  const layout = grid.animate(keyframes(frame=>({
+    height:Math.max(...frame.map(r=>r.top+r.height))+'px'
+  })),timing);
+  function finish(commit=true) {
+    if (grid.endMotion !== finish) return;
+    delete grid.endMotion;
+    layout.onfinish = layout.oncancel = null;
+    if (commit) for (const d of cards) {
+      if (d.hasAttribute('data-closing')) d.open = false;
+      d.removeAttribute('data-closing');
+    }
+    grid.classList.remove('moving');
+    grid.style.removeProperty('--detail-width');
+    for (const a of [...animations,layout]) a.cancel();
+  }
+  grid.endMotion = finish;
+  layout.onfinish = layout.oncancel = ()=>finish();
+}
+window.addEventListener('resize',()=>document.querySelector('#spending ul')?.endMotion?.());
+document.addEventListener('click',event=>{
+  event.target.closest?.('#spending .info,#spending .pin')?.closest('ul')?.endMotion?.();
+},true);
+
 // Keep native details open until the last frame, including the spending grid.
 const closingDetails = new WeakMap();
 function revealTarget(details) {
+  details.closest('#spending ul')?.endMotion?.();
   closingDetails.get(details)?.cancel();
   details.open = true;
 }
 document.addEventListener('click', event => {
   const summary = event.target.closest?.(':is(#tasks,.recent-layout) details > summary');
   const details = summary?.parentElement;
-  if (!details?.open || event.defaultPrevented || !details.animate ||
+  if (!details || event.defaultPrevented || !details.animate ||
       event.target.closest('a,button,input,select,textarea')) return;
+  const grid = details.closest('#spending ul');
   const previous = closingDetails.get(details);
   if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    grid?.endMotion?.();
     previous?.cancel();
     return;
   }
+  if (grid?.childElementCount === 2 && grid.animate) {
+    event.preventDefault();
+    toggleSpending(grid,details);
+    return;
+  }
+  if (!details.open) return;
   event.preventDefault();
   if (previous) {
     previous.reverse();
@@ -899,6 +972,7 @@ async function savePins(keys) {
 function arrangePins(list) {
   const rank = new Map([...pins].map((key,i) => [key,i]));
   const priority = item => syncPins ? rank.get(item.cardKey) ?? Infinity : Number(!pins.has(item.cardKey));
+  list.spending?.endMotion?.();
   const fold = list.fold;
   const sorted = [...list.children,...(list.spending?.children || []),...(fold?.grid.children || [])].sort((a,b) =>
     priority(a) - priority(b) || a.baseIndex - b.baseIndex);

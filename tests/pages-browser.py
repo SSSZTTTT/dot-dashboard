@@ -28,7 +28,7 @@ fixture = {
 }
 
 def settle_folds(page):
-    page.wait_for_function("!document.querySelector('details[data-closing]')")
+    page.wait_for_function("!document.querySelector('details[data-closing],#spending .moving')")
 
 def choose_filter(page,key):
     picker=page.locator('#filterSelect')
@@ -105,6 +105,7 @@ def check_task_tools(browser,address,source):
             assert slot.locator('.balance strong').is_visible()
             assert slot.locator('summary time').count()==0
             slot.locator('.balance strong').tap()
+            settle_folds(page)
             assert label in slot.locator('.monthly').inner_text()
             assert '月途中' not in slot.inner_text()
             assert slot.locator('.run time').last.is_visible()
@@ -177,6 +178,44 @@ def check_task_tools(browser,address,source):
                 assert left['width']==right['width']==group.bounding_box()['width']
             else:
                 assert left['y']==right['y'] and left['x']<right['x']
+        # Open shopping first, sample both directions and reverse mid-flight.
+        for opening in (True,False):
+            samples=group.evaluate('''section=>{
+                const grid=section.querySelector('ul'), cards=[...grid.children];
+                const button=cards[1].querySelector('summary');
+                button.click();
+                const animations=[grid,...cards].map(el=>el.getAnimations()[0]);
+                animations.forEach(a=>a.pause());
+                const results=[0,40,80,120,160,200,240,279].map(ms=>{
+                    animations.forEach(a=>a.currentTime=ms);
+                    const [a,b]=cards.map(c=>c.getBoundingClientRect());
+                    return [a.right<=b.left+1 || a.bottom<=b.top+1,
+                            b.right<=grid.getBoundingClientRect().right+1,
+                            document.documentElement.scrollWidth<=innerWidth,b.width,b.height,b.x,b.y];
+                });
+                animations.forEach(a=>a.play());
+                return results;
+            }''')
+            assert all(all(r[:3]) for r in samples),samples
+            assert any(min(samples[0][3],samples[-1][3])<r[3]<max(samples[0][3],samples[-1][3]) and
+                       min(samples[0][4],samples[-1][4])<r[4]<max(samples[0][4],samples[-1][4]) for r in samples),samples
+            settle_folds(page)
+            assert spend.last.locator('details').evaluate('d=>d.open')==opening
+        group.evaluate('''section=>{
+            const [a,b]=section.querySelectorAll('summary');
+            b.click(); b.click(); a.click(); b.click(); a.click();
+        }''')
+        settle_folds(page)
+        assert spend.last.locator('details').evaluate('d=>d.open')
+        assert group.locator('details[open]').count()==1
+        spend.last.locator('summary').press('Space')
+        settle_folds(page)
+        assert not group.locator('details[open]').count()
+        page.emulate_media(reduced_motion='reduce')
+        for key in ('Enter','Space'):
+            spend.first.locator('summary').press(key)
+            assert not group.locator('.moving').count()
+        page.emulate_media(reduced_motion='no-preference')
         print('PASS two columns and full width',width)
     for width in (320,375,390,1280):
         page.set_viewport_size({'width':width,'height':844})
