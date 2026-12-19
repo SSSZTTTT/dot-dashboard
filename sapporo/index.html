@@ -16,8 +16,7 @@ header{background:#102d49;color:#fff}
 .wrap{width:min(1100px,100%);padding:0 16px;margin:auto}
 .hero{padding:18px 0 21px;display:grid;gap:5px}
 .hero a{color:#c7e6ff;width:fit-content;font-size:.875rem}
-.hero h1{font-size:clamp(1.45rem,5vw,2.2rem);line-height:1.23;margin:4px 0}
-.hero p{margin:0;color:#e1f0fc}
+.hero h1{font-size:clamp(1rem,4.8vw,1.375rem);line-height:1.3;margin:4px 0}
 .bar{display:flex;gap:6px;flex-wrap:wrap;align-items:center;padding:12px 0}
 button{font:inherit;color:inherit;cursor:pointer}
 .bar button,.reset{font-size:.92rem;font-weight:650;padding:8px 13px;min-height:44px;border:1px solid var(--line);border-radius:100px;background:#fff}
@@ -26,7 +25,11 @@ button{font:inherit;color:inherit;cursor:pointer}
 .grid{display:grid;gap:14px}
 .mapbox{position:relative;background:#e2edf4;border:1px solid var(--line);border-radius:16px;overflow:hidden;isolation:isolate}
 #map{height:clamp(270px,44dvh,450px);z-index:0}
-.reset{position:absolute;z-index:500;top:9px;right:9px;border-radius:8px;box-shadow:0 2px 6px #102d4930}
+.map-actions{position:absolute;z-index:500;top:9px;right:9px;display:flex;gap:6px}
+.map-actions button{border-radius:8px;box-shadow:0 2px 6px #102d4930}
+#locate{background:var(--blue);color:white;display:flex;align-items:center;gap:5px}
+#location-status{margin:0;padding:8px 12px;font-size:.875rem;background:white}
+#location-status:empty{display:none}
 #map-help{position:absolute;pointer-events:none;bottom:22px;right:12px;z-index:400;background:#fff;color:var(--muted);font-size:.875rem;border-radius:7px;padding:4px 8px;margin:0}
 .list{display:grid;gap:8px;align-content:start}
 .card{background:white;border:1px solid var(--line);border-radius:12px;padding:10px 12px;min-width:0}
@@ -53,7 +56,6 @@ footer{margin:17px 0 28px;color:var(--muted);font-size:.875rem}
 <header><div class="wrap"><div class="hero">
 <a href="../">Dot ダッシュボード</a>
 <h1>さっぽろ雪まつり｜まち歩きマップ</h1>
-<p>大通・すすきのの会場と、市電・地下鉄で訪ねる食事スポット。</p>
 </div></div></header>
 <main class="wrap">
 <div class="bar" aria-label="スポットの種類">
@@ -66,7 +68,13 @@ footer{margin:17px 0 28px;color:var(--muted);font-size:.875rem}
 <div class="grid">
 <section class="mapbox" aria-label="スポット地図">
 <div id="map" role="region" aria-label="大通とすすきの周辺の地図"></div>
-<button class="reset" id="reset" type="button" hidden>全体に戻す</button>
+<div class="map-actions" hidden>
+<button class="reset" id="locate" type="button">
+<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3" fill="currentColor"/><path d="M12 0v4m0 16v4M0 12h4m16 0h4"/></svg>
+現在地</button>
+<button class="reset" id="reset" type="button">全体に戻す</button>
+</div>
+<p id="location-status" role="status"></p>
 <p id="map-help">地図が表示されない場合は一覧から開けます。</p>
 </section>
 <section class="list" id="list" aria-label="行き先一覧"></section>
@@ -267,6 +275,43 @@ document.addEventListener('DOMContentLoaded',()=>{
 ];
   const list=document.getElementById('list'), count=document.getElementById('count');
   const reset=document.getElementById('reset'), help=document.getElementById('map-help');
+  const actions=document.querySelector('.map-actions'), locate=document.getElementById('locate');
+  const locationStatus=document.getElementById('location-status');
+  let positionLayer, requestId=0;
+  function clearLocation(){
+    requestId++;
+    locate.disabled=false;
+    locationStatus.textContent='';
+    positionLayer?.remove();
+    positionLayer=null;
+  }
+  function showLocation(){
+    clearLocation();
+    const id=requestId;
+    if(!navigator.geolocation){
+      locationStatus.textContent='このブラウザでは現在地を取得できません。';
+      return;
+    }
+    locate.disabled=true;
+    locationStatus.textContent='現在地を取得中…';
+    navigator.geolocation.getCurrentPosition(({coords})=>{
+      if(id!==requestId)return;
+      locate.disabled=false;
+      const point=[coords.latitude,coords.longitude];
+      const area=L.circle(point,{radius:coords.accuracy,color:'#1671de',weight:1,fillOpacity:.12,interactive:false});
+      const dot=L.circleMarker(point,{pane:'location',radius:8,color:'white',weight:3,fillColor:'#1671de',fillOpacity:1,interactive:false});
+      positionLayer=L.layerGroup([area,dot]).addTo(map);
+      map.closePopup();
+      map.fitBounds(area.getBounds(),{padding:[36,60],maxZoom:16,animate:false});
+      locationStatus.textContent='青い点が現在地です。精度の目安は半径約'+Math.ceil(coords.accuracy)+'mです。';
+    },error=>{
+      if(id!==requestId)return;
+      locate.disabled=false;
+      locationStatus.textContent=error.code===1
+        ?'現在地を表示するには、端末とブラウザで位置情報を許可してください。'
+        :'現在地を取得できませんでした。場所を変えてもう一度お試しください。';
+    },{enableHighAccuracy:true,timeout:12000,maximumAge:0});
+  }
   const filters=[...document.querySelectorAll('[data-filter]')];
   const cards=new Map(),markers=new Map();
   let map, visible=places;
@@ -322,10 +367,13 @@ document.addEventListener('DOMContentLoaded',()=>{
         const popup=el('div');popup.append(el('strong','',p.name),el('p','address',p.address),...accessLine(p),locationLinks(p));
         marker.bindPopup(popup);marker.on('popupopen',()=>select(p));markers.set(p.id,marker);
       }
-      map=instance;reset.hidden=false;
-      reset.addEventListener('click',()=>apply('all'));
+      map=instance;
+      map.createPane('location').style.cssText='z-index:610;pointer-events:none';
+      actions.hidden=false;
+      locate.addEventListener('click',showLocation);
+      reset.addEventListener('click',()=>{clearLocation();apply('all');});
       help.hidden=true;
-    }catch(e){reset.hidden=true;help.hidden=false;map=undefined;}
+    }catch(e){actions.hidden=true;help.hidden=false;map=undefined;}
   }
   apply('all');
 });
