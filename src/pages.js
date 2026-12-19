@@ -305,7 +305,7 @@ function showCurrentBalance(balance, now) {
     status.dataset.tone = 'warn';
   }
   balance.replaceChildren(element('span', '今月（' + Number(month.slice(5)) + '月）'));
-  if (known) balance.append(element('small', entry.reported ? '当時の報告額' : '月途中'));
+  if (known && entry.reported) balance.append(element('small', '当時の報告額'));
   const amount = element('strong', known ? yen(entry.total) : '今月は未確認');
   if (known && Number.isSafeInteger(entry.gross)) amount.setAttribute('aria-label', '差引後合計 ' + amount.textContent);
   if (known) monthBadges(balance,entry,false);
@@ -566,7 +566,7 @@ function monthlyPanel(months) {
       sites.hidden = false;
       if (entry.sites?.length) {
         const total = element('div');
-        const label = entry.interim ? '月途中' : entry.partial ? '確認できた分' : '';
+        const label = entry.partial ? '確認できた分' : '';
         total.append(element('div', '差引後合計' + (label ? '（' + label + '）' : '')), element('strong', yen(entry.total)));
         monthBadges(total.firstChild,entry);
         sites.append(total, element('h4', 'サイト別合計'));
@@ -587,12 +587,12 @@ function monthlyPanel(months) {
       }
       const net = line('差引後合計', yen(entry.total), 'strong');
       monthBadges(net.firstChild,entry);
-      if (entry.interim || entry.partial) {
-        net.firstChild.append(element('small', entry.interim ? '月途中' : '確認できた分'));
+      if (entry.partial) {
+        net.firstChild.append(element('small', '確認できた分'));
       }
       return;
     }
-    const label = entry.interim ? '月途中' : entry.partial ? '確認できた分' : entry.reported ? '当時の報告額' : '合計';
+    const label = entry.partial ? '確認できた分' : entry.reported ? '当時の報告額' : '合計';
     const total = line(label, yen(entry.total), 'strong');
     monthBadges(total.firstChild,entry);
     if (entry.partial) output.firstChild.className = 'partial';

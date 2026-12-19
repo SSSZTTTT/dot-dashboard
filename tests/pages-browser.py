@@ -103,6 +103,7 @@ def check_task_tools(browser,address,source):
             assert slot.locator('summary time').count()==0
             slot.locator('.balance strong').tap()
             assert label in slot.locator('.monthly').inner_text()
+            assert '月途中' not in slot.inner_text()
             assert slot.locator('.run time').last.is_visible()
             if index==0: assert slot.locator('.info .verified').is_visible()
             assert not spend.nth(1-index).locator('.monthly').is_visible()
@@ -130,9 +131,48 @@ def check_task_tools(browser,address,source):
         page.set_viewport_size({'width':width,'height':844})
         assert '取得失敗' in group.inner_text() and '正常' not in group.inner_text()
         assert group.locator('.month-state').is_visible()
+    page.evaluate('''data=>{
+        const month=new Date(Date.now()+9*3600000).toISOString().slice(0,7);
+        const monthly=[{month,total:800,interim:true,partial:true,estimated:true}];
+        showDashboard({...data,tasks:[{...data.tasks[2],monthly}]});
+    }''',fixture)
+    group.locator('summary').tap()
+    for part in ('summary','.monthly'):
+        visible=group.locator(part).inner_text()
+        assert '月途中' not in visible and '800円' in visible
+        assert '一部未確認' in visible and '概算を含む' in visible
     page.evaluate('data=>showDashboard({...data,tasks:null})',fixture)
     assert '取得できません' in page.locator('#regularStatus').inner_text()
     assert page.locator('#refresh').is_visible()
+    page.evaluate('''data=>{
+        const month=new Date(Date.now()+9*3600000).toISOString().slice(0,7);
+        const monthly=[{month,total:987654,interim:true}];
+        const bill={...data.tasks[2],key:'a'.repeat(64),billingCheckedAt:month+'-01T00:00:00+09:00',monthly};
+        const shop={...data.tasks[3],key:'b'.repeat(64),monthly:[{...monthly[0],estimated:true,partial:true}]};
+        showDashboard({...data,tasks:[bill,shop]});
+    }''',fixture)
+    for width in (320,375,390,1280):
+        page.set_viewport_size({'width':width,'height':844})
+        boxes=[slot.locator('summary').bounding_box() for slot in spend.all()]
+        assert len(boxes)==2 and boxes[0]['y']==boxes[1]['y'] and boxes[0]['x']<boxes[1]['x']
+        for slot in spend.all():
+            assert slot.locator('summary').bounding_box()['height']>=44
+            assert slot.locator('.balance strong').inner_text()=='987,654円'
+            assert slot.locator('.balance strong').bounding_box()['height']<=25
+            assert slot.locator('summary').evaluate('s=>[s,...s.querySelectorAll("div,strong,small,.state")].every(e=>e.scrollWidth<=e.clientWidth+1)')
+            assert slot.locator('.pin').bounding_box()['width']>=44
+        assert '一部未確認' in spend.last.inner_text() and '概算を含む' in spend.last.inner_text()
+        for index,opened in [(0,1),(1,2),(0,1),(1,0)]:
+            spend.nth(index).locator('summary').tap()
+            assert group.locator('details[open]').count()==opened
+            assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
+            left,right=[slot.bounding_box() for slot in spend.all()]
+            if opened:
+                assert left['y']+left['height']<=right['y']
+                assert left['width']==right['width']==group.bounding_box()['width']
+            else:
+                assert left['y']==right['y'] and left['x']<right['x']
+        print('PASS two columns and full width',width)
     for width in (320,375,390,1280):
         page.set_viewport_size({'width':width,'height':844})
         page.evaluate('''data=>{
@@ -395,7 +435,7 @@ def check_related(page):
     assert '今月（3月）' in current and '概算を含む' in current
     assert not card.locator('.estimate').count()
     assert shop.locator('.balance strong').inner_text() == '1,600円'
-    assert '月途中' in shop.locator('.balance').inner_text()
+    assert '月途中' not in shop.locator('.balance').inner_text()
     assert shop.locator('.sites').is_hidden()
     shop.locator('summary').click()
     assert shop.locator('.related').count() == 0
@@ -403,12 +443,13 @@ def check_related(page):
     assert shop.locator('.sites').is_visible() and totals.is_hidden()
     assert shop.locator('.sites strong').inner_text() == '1,600円'
     assert shop.locator('.sites .estimate').is_visible()
+    assert '月途中' not in shop.locator('.sites').inner_text()
     assert shop.locator('.sites span').all_text_contents() == ['架空ショップA','架空ショップB']
     assert shop.locator('.sites b').all_text_contents() == ['1,100円','500円']
     shop.get_by_role('button', name='差引の内訳').click()
     assert totals.is_visible()
     assert totals.locator('b,strong').all_text_contents() == ['2,200円','−300円','−100円','−200円','1,600円']
-    assert '月途中' in totals.inner_text()
+    assert '月途中' not in totals.inner_text()
     assert '差引前合計' in totals.inner_text() and '差引後合計' in totals.inner_text()
     assert page.evaluate('document.documentElement.scrollWidth === innerWidth')
     shop.get_by_role('button', name='前月').click()
@@ -465,7 +506,7 @@ def check_related(page):
     }""", fixture)
     front = card.locator('.balance')
     assert front.is_visible() and '今月（1月）' in front.inner_text()
-    assert '月途中' in front.inner_text() and '最終確認' not in front.inner_text()
+    assert '月途中' not in front.inner_text() and '最終確認' not in front.inner_text()
     assert card.locator('.info .verified').is_hidden()
     assert front.locator('strong').inner_text() == '0円'
     assert shop.locator('.balance strong').inner_text() == '0円'
@@ -478,6 +519,7 @@ def check_related(page):
     assert shop.locator('.balance strong').inner_text() == '0円'
     assert page.evaluate('document.documentElement.scrollWidth === innerWidth')
     card.locator('summary').click()
+    assert '月途中' not in amounts.inner_text()
     assert '01/31 19:00 JST' in card.locator('.info .verified').inner_text()
     card.get_by_role('button', name='前月').click()
     assert '3,000円' in amounts.inner_text()
