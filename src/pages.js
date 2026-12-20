@@ -1821,6 +1821,58 @@ async function logout() {
   if (current === generation) void prepare();
 }
 
+// Opt-in, local-only viewport readings. Never inspect dashboard text or storage.
+let stopViewportCheck;
+function viewportCheck() {
+  stopViewportCheck?.();
+  if (location.hash !== '#viewport-check' || window.top !== window) return;
+  const panel = element('aside');
+  panel.id = 'viewportCheck';
+  const close = element('button','閉じる');
+  const values = element('div');
+  panel.append(close,element('b','画面幅 / ページ幅 / 表示幅 / 倍率'),values);
+  document.body.append(panel);
+  const view = window.visualViewport;
+  const root = document.documentElement;
+  let first, frame;
+  function measure() {
+    frame = 0;
+    const width = root.clientWidth;
+    const page = root.scrollWidth;
+    const scale = view ? Math.round(view.scale*100)+'%' : '—';
+    const sample = [width,page,view ? Math.round(view.width) : '—',scale].join(' / ');
+    first ??= sample;
+    const flags = [];
+    if (page > width+1) flags.push('横はみ出し');
+    if (view?.scale > 1.01) flags.push('表示拡大');
+    const text = '初回 '+first+'\n現在 '+sample+'\n'+(flags.join('・') || '横はみ出し・拡大なし');
+    if (values.textContent !== text) values.textContent = text;
+    panel.style.left = Math.max(0,view?.offsetLeft || 0)+'px';
+    panel.style.top = Math.max(0,view?.offsetTop || 0)+'px';
+  }
+  function schedule() {
+    if (!frame) frame = requestAnimationFrame(measure);
+  }
+  const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(schedule);
+  observer?.observe(document.body);
+  window.addEventListener('resize',schedule);
+  view?.addEventListener('resize',schedule);
+  view?.addEventListener('scroll',schedule);
+  stopViewportCheck = () => {
+    observer?.disconnect();
+    window.removeEventListener('resize',schedule);
+    view?.removeEventListener('resize',schedule);
+    view?.removeEventListener('scroll',schedule);
+    cancelAnimationFrame(frame);
+    panel.remove();
+    stopViewportCheck = undefined;
+  };
+  close.addEventListener('click',stopViewportCheck);
+  measure();
+}
+window.addEventListener('hashchange',viewportCheck);
+viewportCheck();
+
 function initPages() {
   if (window.top !== window || location.protocol !== 'https:' ||
       !/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(endpoint || '')) {

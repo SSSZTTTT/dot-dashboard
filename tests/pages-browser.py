@@ -40,6 +40,43 @@ def choose_filter(page,key):
     assert page.locator('#filters [aria-pressed=true]').get_attribute('data-key')==key
 
 
+def check_viewport_panel(browser,address,source):
+    for w,h in [(820,1180),(1180,820)]:
+        page=browser.new_page(viewport={'width':w,'height':h},is_mobile=True,has_touch=True)
+        page.set_default_timeout(4000)
+        requests=[]
+        page.on('request',lambda request:requests.append(request.url))
+        page.route(address,lambda r:r.fulfill(content_type='text/html',body=source))
+        page.route(address+'config.js',lambda r:r.fulfill(content_type='application/javascript',body=''))
+        page.goto(address+'#viewport-check')
+        panel=page.locator('#viewportCheck')
+        assert panel.is_visible()
+        assert f'初回 {w} / {w} / {w} / 100%' in panel.inner_text()
+        page.evaluate('d=>showDashboard(d)',fixture)
+        assert page.evaluate('document.documentElement.scrollWidth===innerWidth')
+        count=len(requests)
+        style=page.add_style_tag(content='main{min-width:112vw}')
+        page.evaluate("window.dispatchEvent(new Event('resize'))")
+        panel.get_by_text('横はみ出し',exact=False).wait_for()
+        page.wait_for_function("document.querySelector('#viewportCheck div').textContent.endsWith('横はみ出し')")
+        style.evaluate('s=>s.remove()')
+        page.evaluate("window.dispatchEvent(new Event('resize'))")
+        page.wait_for_function("document.querySelector('#viewportCheck div').textContent.endsWith('拡大なし')")
+        if browser.browser_type.name=='chromium':
+            cdp=page.context.new_cdp_session(page)
+            cdp.send('Emulation.setPageScaleFactor',{'pageScaleFactor':1.12})
+            page.wait_for_function("document.querySelector('#viewportCheck div').textContent.endsWith('表示拡大')")
+            assert '112%' in panel.inner_text() and '100%' in panel.inner_text()
+        panel.get_by_role('button').tap()
+        assert not panel.count()
+        page.evaluate("location.hash=''")
+        assert len(requests)==count
+        page.goto(address)
+        assert not panel.count()
+        page.close()
+        print('PASS viewport panel',w,h)
+
+
 def check_viewport(browser,address,source):
     sizes=[(768,1024),(820,1180),(834,1194),(1024,1366),(390,844)]
     for w,h in sizes+[(h,w) for w,h in sizes]:
@@ -1518,6 +1555,7 @@ with sync_playwright() as playwright:
     binary = r'C:\Program Files\Google\Chrome\Application\chrome.exe' if os.name == 'nt' else '/usr/bin/chromium'
     browser = playwright.chromium.launch(executable_path=binary)
     html = (pages / 'index.html').read_text(encoding='utf8')
+    check_viewport_panel(browser,origin+'/',html)
     check_viewport(browser,origin+'/',html)
     check_tablet_reload(browser,origin+'/',html)
     check_task_tools(browser,origin+'/',html)
