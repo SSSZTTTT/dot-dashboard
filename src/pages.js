@@ -1822,7 +1822,7 @@ async function logout() {
 }
 
 // Opt-in, local-only viewport readings. Never inspect dashboard text or storage.
-let stopViewportCheck;
+let stopViewportCheck, noteViewportCheck;
 function viewportCheck() {
   stopViewportCheck?.();
   if (location.hash !== '#viewport-check' || window.top !== window) return;
@@ -1830,11 +1830,32 @@ function viewportCheck() {
   panel.id = 'viewportCheck';
   const close = element('button','閉じる');
   const values = element('div');
-  panel.append(close,element('b','画面幅 / ページ幅 / 表示幅 / 倍率'),values);
+  const result = element('p','診断中…');
+  panel.append(close,result,element('b','画面幅 / ページ幅 / 表示幅 / 倍率'),values);
   document.body.append(panel);
   const view = window.visualViewport;
   const root = document.documentElement;
-  let first, frame;
+  // Freeze a short result so selecting text cannot change the reading.
+  let reason = 'A', first, frame;
+  const timers = [];
+  function diagnose(code) {
+    const percent = view ? Math.round(view.scale*100) : 0;
+    result.textContent = '診断 '+code+'-'+percent;
+    measure();
+  }
+  noteViewportCheck = code => {
+    reason = code;
+    if (code === 'F') {
+      timers.push(setTimeout(() => {
+        if (noteViewportCheck && reason === 'F' && view.scale <= 1.01) reason = 'G';
+      },400));
+    }
+  };
+  function finishCheck() {
+    timers.push(setTimeout(() => diagnose(reason),5000));
+  }
+  if (document.readyState === 'complete') finishCheck();
+  else window.addEventListener('pageshow',finishCheck,{once:true});
   function measure() {
     frame = 0;
     const width = root.clientWidth;
@@ -1859,6 +1880,9 @@ function viewportCheck() {
   view?.addEventListener('resize',schedule);
   view?.addEventListener('scroll',schedule);
   stopViewportCheck = () => {
+    noteViewportCheck = undefined;
+    timers.forEach(id=>clearTimeout(id));
+    window.removeEventListener('pageshow',finishCheck);
     observer?.disconnect();
     window.removeEventListener('resize',schedule);
     view?.removeEventListener('resize',schedule);
@@ -1912,11 +1936,14 @@ function initPages() {
   const navigation = performance.getEntriesByType('navigation')[0];
   const reloaded = navigation ? navigation.type === 'reload' : performance.navigation?.type === 1;
   const view = window.visualViewport;
+  noteViewportCheck?.(reloaded ? 'B' : (navigation || performance.navigation ? 'N' : 'U'));
   if (reloaded && view &&
       matchMedia('(any-pointer:coarse) and (min-width:700px) and (min-height:600px)').matches) {
     const events = ['touchstart','pointerdown','gesturestart','wheel','keydown','click','pagehide','orientationchange'];
+    noteViewportCheck?.('C');
     let frame, timer;
-    function stop() {
+    function stop(event) {
+      if (event) noteViewportCheck?.('D');
       for (const name of events) window.removeEventListener(name,stop,true);
       window.removeEventListener('pageshow',start);
       view.removeEventListener('resize',schedule);
@@ -1929,6 +1956,7 @@ function initPages() {
         frame = 0;
         if (view.scale > 1.01 && view.width + 1 < document.documentElement.clientWidth) {
           stop();
+          noteViewportCheck?.('F');
           document.querySelector('meta[name=viewport]').content = 'width=device-width, initial-scale=1';
         }
       });
@@ -1936,7 +1964,10 @@ function initPages() {
     function start(event) {
       if (event.persisted) return stop();
       view.addEventListener('resize',schedule);
-      timer = setTimeout(stop,4000);
+      timer = setTimeout(() => {
+        noteViewportCheck?.(view.scale > 1.01 ? 'E' : 'T');
+        stop();
+      },4000);
       schedule();
     }
     for (const name of events) window.addEventListener(name,stop,{capture:true,passive:true});

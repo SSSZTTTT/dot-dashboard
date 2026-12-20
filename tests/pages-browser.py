@@ -40,6 +40,30 @@ def choose_filter(page,key):
     assert page.locator('#filters [aria-pressed=true]').get_attribute('data-key')==key
 
 
+def check_reload_report(browser,address,source):
+    page=browser.new_page(viewport={'width':744,'height':1133},is_mobile=True,has_touch=True)
+    page.route(address,lambda r:r.fulfill(content_type='text/html',body=source))
+    page.route(address+'config.js',lambda r:r.fulfill(content_type='application/javascript',
+        body='window.DOT_PAGES_CONFIG={endpoint:'+json.dumps(endpoint)+'};'))
+    page.route('https://accounts.google.com/**',lambda r:r.abort())
+    page.route(endpoint,lambda r:r.abort())
+    page.goto(address+'#viewport-check')
+    page.reload()
+    page.wait_for_timeout(300)
+    if browser.browser_type.name=='chromium':
+        client=page.context.new_cdp_session(page)
+        client.send('Emulation.setPageScaleFactor',{'pageScaleFactor':1.49})
+    page.wait_for_function("document.querySelector('#viewportCheck p').textContent.includes('-')",timeout=9000)
+    report=page.locator('#viewportCheck p').inner_text()
+    print(browser.browser_type.name,report)
+    assert report==('診断 G-100' if browser.browser_type.name=='chromium' else '診断 T-100')
+    if browser.browser_type.name=='chromium':
+        client.send('Emulation.setPageScaleFactor',{'pageScaleFactor':1.49})
+        page.wait_for_function("visualViewport.scale>1.4")
+        assert report==page.locator('#viewportCheck p').inner_text()
+    page.close()
+
+
 def check_viewport_panel(browser,address,source):
     for w,h in [(820,1180),(1180,820)]:
         page=browser.new_page(viewport={'width':w,'height':h},is_mobile=True,has_touch=True)
@@ -1593,6 +1617,7 @@ with sync_playwright() as playwright:
     binary = r'C:\Program Files\Google\Chrome\Application\chrome.exe' if os.name == 'nt' else '/usr/bin/chromium'
     browser = playwright.chromium.launch(executable_path=binary)
     html = (pages / 'index.html').read_text(encoding='utf8')
+    check_reload_report(browser,origin+'/',html)
     check_viewport_panel(browser,origin+'/',html)
     check_viewport(browser,origin+'/',html)
     check_tablet_reload(browser,origin+'/',html)
