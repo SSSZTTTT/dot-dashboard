@@ -40,30 +40,6 @@ def choose_filter(page,key):
     assert page.locator('#filters [aria-pressed=true]').get_attribute('data-key')==key
 
 
-def check_reload_report(browser,address,source):
-    page=browser.new_page(viewport={'width':744,'height':1133},is_mobile=True,has_touch=True)
-    page.route(address,lambda r:r.fulfill(content_type='text/html',body=source))
-    page.route(address+'config.js',lambda r:r.fulfill(content_type='application/javascript',
-        body='window.DOT_PAGES_CONFIG={endpoint:'+json.dumps(endpoint)+'};'))
-    page.route('https://accounts.google.com/**',lambda r:r.abort())
-    page.route(endpoint,lambda r:r.abort())
-    page.goto(address+'#viewport-check')
-    page.reload()
-    page.wait_for_timeout(300)
-    if browser.browser_type.name=='chromium':
-        client=page.context.new_cdp_session(page)
-        client.send('Emulation.setPageScaleFactor',{'pageScaleFactor':1.49})
-    page.wait_for_function("document.querySelector('#viewportCheck p').textContent.includes('-')",timeout=9000)
-    report=page.locator('#viewportCheck p').inner_text()
-    print(browser.browser_type.name,report)
-    assert report==('診断 G-100' if browser.browser_type.name=='chromium' else '診断 T-100')
-    if browser.browser_type.name=='chromium':
-        client.send('Emulation.setPageScaleFactor',{'pageScaleFactor':1.49})
-        page.wait_for_function("visualViewport.scale>1.4")
-        assert report==page.locator('#viewportCheck p').inner_text()
-    page.close()
-
-
 def check_viewport_panel(browser,address,source):
     for w,h in [(820,1180),(1180,820)]:
         page=browser.new_page(viewport={'width':w,'height':h},is_mobile=True,has_touch=True)
@@ -145,15 +121,20 @@ def check_viewport(browser,address,source):
 
 
 def check_tablet_reload(browser,address,source):
-    # Delay load so the test can simulate an already zoomed visual viewport.
     def resume(route):
+        calls.append(route.request.url)
         req=json.loads(parse_qs(route.request.post_data)['payload'][0])
         assert req['action']=='resume' and req['token']==test_token
         reply={'type':'DOT_DASHBOARD_REPLY','nonce':req['nonce'],'result':{'ok':True,'data':fixture}}
         route.fulfill(content_type='text/html',body='<script>top.postMessage('+json.dumps(reply)+','+json.dumps('/'.join(address.split('/')[:3]))+');</script>')
-    for w,h in [(820,1180),(1180,820)]:
-        ctx=browser.new_context(viewport={'width':w,'height':h},is_mobile=True,has_touch=True)
-        ctx.route(address,lambda r:r.fulfill(content_type='text/html',body=source.replace('</body>','<img hidden src="hold.png"></body>')))
+    for w,h,touch,reopen in [(744,1133,True,True),(1133,744,True,True),
+                             (390,844,True,False),(1280,900,False,False)]:
+        ctx=browser.new_context(viewport={'width':w,'height':h},is_mobile=touch,has_touch=touch)
+        docs,calls=[],[]
+        def document(route):
+            docs.append(route.request.url.split('#')[0])
+            route.fulfill(content_type='text/html',body=source)
+        ctx.route(address+'*',document)
         ctx.route(address+'config.js',lambda r:r.fulfill(content_type='application/javascript',
             body='window.DOT_PAGES_CONFIG={endpoint:'+json.dumps(endpoint)+'};'))
         ctx.route(endpoint,resume)
@@ -161,70 +142,35 @@ def check_tablet_reload(browser,address,source):
         page.set_default_timeout(6000)
         page.add_init_script("if(window===top)localStorage.setItem('dot-dashboard.session.v1',JSON.stringify(%s))" %
             json.dumps(dict(endpoint=endpoint,token=test_token)))
-        cdp=ctx.new_cdp_session(page)
-        def zoom():
-            cdp.send('Emulation.setPageScaleFactor',{'pageScaleFactor':1.12})
-        ctx.route(address+'hold.png',lambda r:r.fulfill(status=204))
-        page.goto(address)
+        target=address+'?test=1'
+        page.goto(target+'#viewport-check')
         page.locator('#refresh').wait_for()
-        zoom()
-        page.wait_for_function('visualViewport.scale>1.1')
+        length=page.evaluate('history.length')
+        assert docs==[target] and len(calls)==1
+        pinch=touch and browser.browser_type.name=='chromium'
+        if pinch:
+            cdp=ctx.new_cdp_session(page)
+            cdp.send('Emulation.setPageScaleFactor',{'pageScaleFactor':1.49})
+            page.wait_for_function('visualViewport.scale>1.4')
         with page.expect_response(endpoint):
             page.locator('#refresh').evaluate('el=>el.click()')
         page.locator('#refresh').wait_for()
-        print('Zoom after dashboard refresh',w,page.evaluate('visualViewport.scale'))
-        assert abs(page.evaluate('visualViewport.scale')-1.12)<.01
-        pending=[]
-        ctx.route(address+'hold.png',lambda r:pending.append(r))
-        page.reload(wait_until='domcontentloaded')
+        scale=page.evaluate('visualViewport.scale')
+        assert docs==[target] and len(calls)==2
+        if pinch:
+            assert abs(scale-1.49)<.01
+        with page.expect_response(endpoint):
+            page.reload(wait_until='commit')
         page.locator('#refresh').wait_for()
-        zoom()
-        page.wait_for_function('visualViewport.scale>1.1')
-        assert pending
-        pending.pop().fulfill(status=204)
-        page.wait_for_load_state()
-        page.locator('#refresh').wait_for()
-        page.wait_for_function('Math.abs(visualViewport.scale-1)<0.001')
-        print('Zoom after browser reload',w,page.evaluate('[visualViewport.width,visualViewport.scale]'))
-        assert page.evaluate('visualViewport.scale')==1
-        ctx.close()
-
-
-def check_late_zoom(browser,address,source):
-    # Simulate restoration after pageshow, independently of the app's data refresh.
-    for w,h in [(744,1133),(1133,744)]:
-        ctx=browser.new_context(viewport={'width':w,'height':h},is_mobile=True,has_touch=True)
-        ctx.route(address,lambda r:r.fulfill(content_type='text/html',body=source))
-        ctx.route(address+'config.js',lambda r:r.fulfill(content_type='application/javascript',
-            body='window.DOT_PAGES_CONFIG={endpoint:'+json.dumps(endpoint)+'};'))
-        def resume(route):
-            req=json.loads(parse_qs(route.request.post_data)['payload'][0])
-            assert req['action']=='resume' and req['token']==test_token
-            reply={'type':'DOT_DASHBOARD_REPLY','nonce':req['nonce'],'result':{'ok':True,'data':fixture}}
-            route.fulfill(content_type='text/html',body='<script>top.postMessage('+json.dumps(reply)+','+json.dumps('/'.join(address.split('/')[:3]))+');</script>')
-        ctx.route(endpoint,resume)
-        page=ctx.new_page()
-        page.set_default_timeout(5000)
-        page.add_init_script("if(window===top)localStorage.setItem('dot-dashboard.session.v1',JSON.stringify(%s))" %
-            json.dumps(dict(endpoint=endpoint,token=test_token)))
-        cdp=ctx.new_cdp_session(page)
-        page.goto(address)
-        for manual in (False,True):
-            page.reload()
-            page.locator('#refresh').wait_for()
-            page.wait_for_timeout(450)
-            if manual:
-                page.evaluate("document.body.dispatchEvent(new Event('touchstart',{bubbles:true}))")
-            cdp.send('Emulation.setPageScaleFactor',{'pageScaleFactor':1.49})
-            page.wait_for_timeout(550)
-            if manual:
-                with page.expect_response(endpoint):
-                    page.locator('#refresh').evaluate('button=>button.click()')
-                page.locator('#refresh').wait_for()
-            scale=page.evaluate('visualViewport.scale')
-            print('manual' if manual else 'restored',w,scale)
-            assert abs(scale-(1.49 if manual else 1))<.01
-            cdp.send('Emulation.setPageScaleFactor',{'pageScaleFactor':1})
+        if w==744:
+            page.wait_for_function("document.querySelector('#viewportCheck p').textContent.endsWith('R-100')",timeout=8500)
+        metrics=page.evaluate("[visualViewport.scale,history.length,performance.getEntriesByType('navigation')[0].type]")
+        print(browser.browser_type.name,w,'refresh',scale,'reload',metrics,'documents',len(docs),'calls',len(calls))
+        assert docs==[target,target]+([target+'&dot-reopen=1'] if reopen else [])
+        assert len(calls)==3 and page.url==target+'#viewport-check'
+        assert metrics[1]==length
+        if reopen:
+            assert metrics[0]==1 and metrics[2]=='navigate'
         ctx.close()
 
 
@@ -1617,11 +1563,9 @@ with sync_playwright() as playwright:
     binary = r'C:\Program Files\Google\Chrome\Application\chrome.exe' if os.name == 'nt' else '/usr/bin/chromium'
     browser = playwright.chromium.launch(executable_path=binary)
     html = (pages / 'index.html').read_text(encoding='utf8')
-    check_reload_report(browser,origin+'/',html)
     check_viewport_panel(browser,origin+'/',html)
     check_viewport(browser,origin+'/',html)
     check_tablet_reload(browser,origin+'/',html)
-    check_late_zoom(browser,origin+'/',html)
     check_task_tools(browser,origin+'/',html)
     check_lost_save(browser,origin+'/',html)
     check_personal(browser,origin+'/',html)
