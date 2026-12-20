@@ -1428,11 +1428,12 @@ def check_personal(browser,address,source):
 with sync_playwright() as playwright:
     binary = r'C:\Program Files\Google\Chrome\Application\chrome.exe' if os.name == 'nt' else '/usr/bin/chromium'
     browser = playwright.chromium.launch(executable_path=binary)
-    check_task_tools(browser,origin+'/',(pages / 'index.html').read_text(encoding='utf8'))
-    check_lost_save(browser,origin+'/',(pages / 'index.html').read_text(encoding='utf8'))
-    check_personal(browser,origin+'/',(pages / 'index.html').read_text(encoding='utf8'))
-    check_read_sync(browser,origin+'/',(pages / 'index.html').read_text(encoding='utf8'))
-    check_pin_sync(browser,origin+'/',(pages / 'index.html').read_text(encoding='utf8'))
+    html = (pages / 'index.html').read_text(encoding='utf8')
+    check_task_tools(browser,origin+'/',html)
+    check_lost_save(browser,origin+'/',html)
+    check_personal(browser,origin+'/',html)
+    check_read_sync(browser,origin+'/',html)
+    check_pin_sync(browser,origin+'/',html)
     desktop = browser.new_page()
     desktop.route(origin + '/', lambda route: route.fulfill(content_type='text/html', path=pages / 'index.html'))
     desktop.route(origin + '/config.js', lambda route: route.fulfill(content_type='application/javascript', body=''))
@@ -1445,10 +1446,17 @@ with sync_playwright() as playwright:
     check_card_grid(desktop)
     check_disclosure_motion(desktop)
     desktop.close()
-    for width in (320, 390, 430):
+    for width in (320, 390, 430, 1280):
+        mobile = width < 780
+        def activate(locator):
+            if mobile:
+                locator.tap()
+            else:
+                locator.click()
+
         for account in ('unconfigured', 'signed-out', 'different', 'owner'):
             test_endpoint = '' if account == 'unconfigured' else endpoint
-            context = browser.new_context(viewport={'width': width, 'height': 840}, is_mobile=True, has_touch=True)
+            context = browser.new_context(viewport={'width': width, 'height': 840}, is_mobile=mobile, has_touch=mobile)
             page = context.new_page()
             calls, errors = [], []
             logged_in = [False]
@@ -1495,7 +1503,7 @@ with sync_playwright() as playwright:
             else:
                 page.wait_for_function("document.querySelector('#message').textContent.includes('本人確認してください')")
                 if account != 'signed-out':
-                    page.locator('#login').tap()
+                    activate(page.locator('#login'))
                     if account == 'different':
                         page.wait_for_function("document.querySelector('#message').textContent.includes('できませんでした')")
                         assert page.locator('#dashboard').is_hidden()
@@ -1514,10 +1522,10 @@ with sync_playwright() as playwright:
                         assert unknown.locator('.stage time').count() == 0
                         assert unknown.locator('.check strong').inner_text() == '更新なし'
                         assert page.locator('summary time').count()==0
-                        unknown.tap()
+                        activate(unknown)
                         assert page.locator('.info:visible .log time').last.inner_text()=='12/11 07:00'
                         assert '不明' in page.locator('.info:visible .run li').last.inner_text()
-                        unknown.tap()
+                        activate(unknown)
                         assert page.locator('summary .meter progress').count() == 1
                         assert page.locator('summary').nth(2).locator('.stage,.meter').count() == 0
                         assert page.locator('summary').nth(3).locator('.stage,.meter').count() == 0
@@ -1535,7 +1543,7 @@ with sync_playwright() as playwright:
                         assert page.locator('progress').get_attribute('value') == '3'
                         assert page.locator('progress').get_attribute('max') == '5'
                         assert page.locator('.info').first.is_hidden()
-                        page.locator('summary').first.tap()
+                        activate(page.locator('summary').first)
                         assert page.locator('.info').first.is_visible()
                         assert page.locator('.log').first.locator('li span').all_text_contents() == ['発送済み','国内配送','取得失敗']
                         assert page.locator('.run').first.locator('li').count() == 3
@@ -1546,11 +1554,11 @@ with sync_playwright() as playwright:
                         assert page.locator('h3').all_text_contents() == ['架空の要対応']
                         choose_filter(page,'upcoming')
                         assert not page.locator('summary time').count()
-                        page.locator('summary').first.tap()
+                        activate(page.locator('summary').first)
                         stamp=page.locator('.run li').last.locator('time')
                         assert '次回確認' in stamp.get_attribute('aria-label')
                         assert stamp.inner_text() == '12/15 18:00'
-                        page.locator('#refresh').tap()
+                        activate(page.locator('#refresh'))
                         page.locator('#dashboard').wait_for(state='visible')
                         assert page.locator('h3').all_text_contents() == ['架空の予定']
                         assert page.evaluate('document.documentElement.scrollWidth === innerWidth')
@@ -1657,14 +1665,14 @@ with sync_playwright() as playwright:
                         }""", fixture)
                         archive = page.locator('.completed')
                         assert archive.locator('h3').first.is_hidden()
-                        archive.locator(':scope > summary').tap()
+                        activate(archive.locator(':scope > summary'))
                         finished = archive.locator('li details').first
                         assert finished.locator('.state').inner_text() == '完了'
                         assert finished.locator('.fill').evaluate('el => el.style.width') == '100%'
                         assert finished.locator('.next').count() == 0
                         assert '次回確認' not in finished.text_content()
                         assert archive.locator('.meter').count()==2
-                        archive.locator('li details summary').last.tap()
+                        activate(archive.locator('li details summary').last)
                         assert archive.locator('.log').last.is_visible()
                         assert page.evaluate('document.documentElement.scrollWidth === innerWidth')
                         page.evaluate('window.testNow += 1')
@@ -1688,7 +1696,7 @@ with sync_playwright() as playwright:
                             showDashboard(data);
                         }""", fixture)
                         assert page.locator('#memos').is_visible()
-                        second.get_by_role('button', name='ログアウト').tap()
+                        activate(second.get_by_role('button', name='ログアウト'))
                         second.get_by_text('Google アカウントで本人確認してください。').wait_for()
                         assert 'logout' in calls
                         page.locator('#dashboard').wait_for(state='hidden')
