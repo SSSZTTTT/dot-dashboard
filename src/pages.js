@@ -1855,6 +1855,22 @@ function initPages() {
     client = undefined;
     resetView();
   });
+  // Only correct restored magnification on a browser reload, after layout.
+  // Never reset a pinch on in-page refresh, history restore or rotation.
+  if (performance.getEntriesByType('navigation')[0]?.type === 'reload' &&
+      matchMedia('(any-pointer:coarse) and (min-width:700px) and (min-height:600px)').matches) {
+    let touched = false;
+    window.addEventListener('touchstart', () => { touched = true; }, {once:true, passive:true});
+    window.addEventListener('pageshow', event => {
+      if (event.persisted || !window.visualViewport) return;
+      requestAnimationFrame(() => {
+        const view = window.visualViewport;
+        if (!touched && view.scale > 1.01 && view.width + 1 < document.documentElement.clientWidth) {
+          document.querySelector('meta[name=viewport]').content = 'width=device-width, initial-scale=1';
+        }
+      });
+    }, {once:true});
+  }
   window.addEventListener('pageshow', event => {
     if (event.persisted) reloadDashboard();
   });

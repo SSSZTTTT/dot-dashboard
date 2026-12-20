@@ -40,6 +40,95 @@ def choose_filter(page,key):
     assert page.locator('#filters [aria-pressed=true]').get_attribute('data-key')==key
 
 
+def check_viewport(browser,address,source):
+    sizes=[(768,1024),(820,1180),(834,1194),(1024,1366),(390,844)]
+    for w,h in sizes+[(h,w) for w,h in sizes]:
+        page=browser.new_page(viewport={'width':w,'height':h},is_mobile=True,has_touch=True,
+                              device_scale_factor=2)
+        page.route(address,lambda r:r.fulfill(content_type='text/html',body=source))
+        page.route(address+'config.js',lambda r:r.fulfill(content_type='application/javascript',body=''))
+        page.goto(address)
+        def fits(width):
+            values=page.evaluate("""() => {
+              const root=document.documentElement, v=visualViewport;
+              return [root.clientWidth,root.scrollWidth,innerWidth,v.width,v.scale];
+            }""")
+            assert all(abs(n-width)<1 for n in values[:4]) and values[4]==1,(width,values)
+        fits(w)
+        assert page.evaluate("""() => !/maximum-scale|user-scalable/.test(
+            document.querySelector('meta[name=viewport]').content)""")
+        page.evaluate("""d=>{
+            d.personal=[{id:'demo',title:'架空の用事',state:'要対応',memo:'example'.repeat(50)}];
+            d.personalSync=true;
+            d.tasks[2].monthly=d.tasks[3].monthly=[{month:'2026-01',total:123456}];
+            d.tasks[2].billingCheckedAt='';
+            d.tasks.push(...Array.from({length:15},(_,i)=>({...d.tasks[1],title:'LongName'.repeat(20)+i})));
+            showDashboard(d);
+        }""",fixture)
+        assert page.locator('#dashboard').is_visible()
+        fits(w)
+        page.locator('#spending summary').last.tap()
+        settle_folds(page)
+        page.locator('.manual summary').first.tap()
+        settle_folds(page)
+        fits(w)
+        page.locator('#addTask').tap()
+        assert page.evaluate("document.activeElement.matches('input') && parseFloat(getComputedStyle(document.activeElement).fontSize)>=16")
+        fits(w)
+        page.evaluate("document.querySelector('#personal').close()")
+        page.set_viewport_size({'width':h,'height':w})
+        page.wait_for_function('width=>innerWidth===width',arg=h,timeout=3000)
+        fits(h)
+        page.close()
+        print('PASS fit',w,h)
+
+
+def check_tablet_reload(browser,address,source):
+    # Delay load so the test can simulate an already zoomed visual viewport.
+    def resume(route):
+        req=json.loads(parse_qs(route.request.post_data)['payload'][0])
+        assert req['action']=='resume' and req['token']==test_token
+        reply={'type':'DOT_DASHBOARD_REPLY','nonce':req['nonce'],'result':{'ok':True,'data':fixture}}
+        route.fulfill(content_type='text/html',body='<script>top.postMessage('+json.dumps(reply)+','+json.dumps('/'.join(address.split('/')[:3]))+');</script>')
+    for w,h in [(820,1180),(1180,820)]:
+        ctx=browser.new_context(viewport={'width':w,'height':h},is_mobile=True,has_touch=True)
+        ctx.route(address,lambda r:r.fulfill(content_type='text/html',body=source.replace('</body>','<img hidden src="hold.png"></body>')))
+        ctx.route(address+'config.js',lambda r:r.fulfill(content_type='application/javascript',
+            body='window.DOT_PAGES_CONFIG={endpoint:'+json.dumps(endpoint)+'};'))
+        ctx.route(endpoint,resume)
+        page=ctx.new_page()
+        page.set_default_timeout(6000)
+        page.add_init_script("if(window===top)localStorage.setItem('dot-dashboard.session.v1',JSON.stringify(%s))" %
+            json.dumps(dict(endpoint=endpoint,token=test_token)))
+        cdp=ctx.new_cdp_session(page)
+        def zoom():
+            cdp.send('Emulation.setPageScaleFactor',{'pageScaleFactor':1.12})
+        ctx.route(address+'hold.png',lambda r:r.fulfill(status=204))
+        page.goto(address)
+        page.locator('#refresh').wait_for()
+        zoom()
+        page.wait_for_function('visualViewport.scale>1.1')
+        with page.expect_response(endpoint):
+            page.locator('#refresh').evaluate('el=>el.click()')
+        page.locator('#refresh').wait_for()
+        print('Zoom after dashboard refresh',w,page.evaluate('visualViewport.scale'))
+        assert abs(page.evaluate('visualViewport.scale')-1.12)<.01
+        pending=[]
+        ctx.route(address+'hold.png',lambda r:pending.append(r))
+        page.reload(wait_until='domcontentloaded')
+        page.locator('#refresh').wait_for()
+        zoom()
+        page.wait_for_function('visualViewport.scale>1.1')
+        assert pending
+        pending.pop().fulfill(status=204)
+        page.wait_for_load_state()
+        page.locator('#refresh').wait_for()
+        page.wait_for_function('Math.abs(visualViewport.scale-1)<0.001')
+        print('Zoom after browser reload',w,page.evaluate('[visualViewport.width,visualViewport.scale]'))
+        assert page.evaluate('visualViewport.scale')==1
+        ctx.close()
+
+
 def check_task_tools(browser,address,source):
     ctx=browser.new_context(viewport={'width':390,'height':844},is_mobile=True,has_touch=True)
     ctx.route(address,lambda r:r.fulfill(content_type='text/html',body=source))
@@ -1429,6 +1518,8 @@ with sync_playwright() as playwright:
     binary = r'C:\Program Files\Google\Chrome\Application\chrome.exe' if os.name == 'nt' else '/usr/bin/chromium'
     browser = playwright.chromium.launch(executable_path=binary)
     html = (pages / 'index.html').read_text(encoding='utf8')
+    check_viewport(browser,origin+'/',html)
+    check_tablet_reload(browser,origin+'/',html)
     check_task_tools(browser,origin+'/',html)
     check_lost_save(browser,origin+'/',html)
     check_personal(browser,origin+'/',html)
