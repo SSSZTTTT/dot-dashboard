@@ -433,7 +433,11 @@ function runTimeline(row, tracked, finished) {
   }
   return timeline;
 }
-const foldTiming = {duration:280, fill:'both', easing:'ease-in-out'};
+// Keep card height and spending width in sync with the CSS chevron.
+const foldTiming = {
+  duration: Number(getComputedStyle(document.documentElement).getPropertyValue('--fold-ms')),
+  fill:'both', easing:'ease-in-out'
+};
 // Measure spending cards only at the endpoints. Move the second card below
 // the first before widening either one, so their rectangles never intersect.
 function toggleSpending(grid, target) {
