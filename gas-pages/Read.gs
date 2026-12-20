@@ -163,21 +163,15 @@ function attachProgress_(tasks, rows, definitions, completed = [], byId = new Ma
     let visible = false;
     const path = paths.get(task);
     for (const [index, event] of events.entries()) {
-      if (event.kind !== latest.kind || event.stage === '中止') {
+      if (event.kind !== latest.kind || event.stage === '中止' || event.visible === false) {
         visible = false;
         confirmed.length = 0;
         completedAt = '';
         start = index + 1;
         continue;
       }
-      if (event.visible !== undefined) visible = event.visible;
       // A first opt-in can be newer than milestones entered retrospectively.
-      if (event.visible === false) {
-        confirmed.length = 0;
-        completedAt = '';
-        start = index + 1;
-        continue;
-      }
+      if (event.visible !== undefined) visible = event.visible;
       if (CHECKS_.includes(event.stage)) continue;
       const previous = confirmed[confirmed.length - 1];
       const terminal = terminalStage_(event.kind, event.stage);
@@ -513,6 +507,12 @@ function cardKey_(id) {
     'dot-card-v1:' + id, Utilities.Charset.UTF_8));
 }
 
+// A3 is returned alone for pin saves and after A2 for dashboard reads.
+function activeTaskCount_(cell) {
+  const match = /^稼働中\s*(\d+)件/.exec(cell || '');
+  return match ? Number(match[1]) : null;
+}
+
 function readDashboard_({sheetId, ranges, shoppingId}, secret) {
   const expected = [['状態'], ['タスク名', '実行時刻・頻度', '次回実行予定（JST）', '最終起動記録（JST）'],
     ['直近実行結果'], ['結果確認日時（JST）']];
@@ -536,8 +536,8 @@ function readDashboard_({sheetId, ranges, shoppingId}, secret) {
   if (![2, 3, 4, 5, 6, 7].includes(result?.valueRanges?.length - expected.length)) throw new Error('Unexpected response');
   const meta = result.valueRanges[expected.length].values;
   const reflectedAt = taskTime_(String(meta?.[0]?.[0] || '').split(' 時点')[0]);
-  const count = /^稼働中\s*(\d+)件/.exec(meta?.[1]?.[0] || '');
-  if (!reflectedAt || !count) throw new Error('Missing snapshot');
+  const count = activeTaskCount_(meta?.[1]?.[0]);
+  if (!reflectedAt || count === null) throw new Error('Missing snapshot');
   const groups = result.valueRanges.slice(0, expected.length).map((part, i) => {
     const values = part.values || [];
     if (!expected[i].every((key, j) => values[0]?.[j] === key)) throw new Error('Unexpected header');
@@ -572,7 +572,7 @@ function readDashboard_({sheetId, ranges, shoppingId}, secret) {
     const id = String(idRows[i]?.[0] ?? '').trim();
     if (id) byId.set(id, byId.has(id) ? null : tasks[tasks.length - 1]);
   }
-  if (tasks.length + regularSkipped !== Number(count[1])) throw new Error('Incomplete list');
+  if (tasks.length + regularSkipped !== count) throw new Error('Incomplete list');
   for (const [id, task] of byId) {
     if (task) task.key = cardKey_(id);
   }

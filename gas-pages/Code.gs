@@ -220,8 +220,8 @@ function pinRequest_(input, config) {
     ranges:["'タスク一覧'!A6:A","'タスク一覧'!J6:J","'タスク一覧'!A3"],
     majorDimension:'ROWS',valueRenderOption:'FORMATTED_VALUE'
   }).valueRanges.map(part => part.values);
-  const count = /^稼働中\s*(\d+)件/.exec(meta?.[0]?.[0] || '');
-  if (status?.[0]?.[0] !== '状態' || !ids?.[0]?.[0] || !count) return invalid;
+  const count = activeTaskCount_(meta?.[0]?.[0]);
+  if (status?.[0]?.[0] !== '状態' || !ids?.[0]?.[0] || count === null) return invalid;
   const allowed = new Map();
   let active = 0;
   for (let i = 1; i < status.length; i++) {
@@ -233,7 +233,7 @@ function pinRequest_(input, config) {
       allowed.set(key,!allowed.has(key));
     }
   }
-  if (active !== Number(count[1])) return invalid;
+  if (active !== count) return invalid;
   if ([...pins.keys,...input.keys].some(key=>!allowed.has(key))) {
     for (const row of personalRows_(config)) {
       const retained = pins.keys.includes(row.key);

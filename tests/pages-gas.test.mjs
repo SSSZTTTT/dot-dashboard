@@ -350,6 +350,7 @@ test('Pages GAS authorizes one-time Google codes and expires, renews, and revoke
   assert.equal(skipped.tasks.length,2);
   assert.equal(skipped.regularSkipped,1);
   badRow = false;
+  // One more active task in A3 than in the rows must invalidate the regular list.
   count = 4;
   const partial = result(post({...resume, token: latestToken}));
   assert.equal(partial.ok,true);
@@ -424,7 +425,7 @@ test('Read receipts union only authenticated, signed snapshots and expire withou
 test('Only valid owner sessions can read and save an ordered set under the generation lock', () => {
   const properties = {};
   const manual = ['a','架空のタスク','返信待ち','','1'];
-  let locked = false, reads = 0;
+  let locked = false, reads = 0, activeCount = 4;
   const config = {secret:'test-secret',owner:'owner@example.test',origin:'https://sample.example.test',
     sheet:{sheetId:'fake-sheet',ranges:[]},
     props:{getProperties:()=>({...properties}),getProperty:k=>properties[k], setProperty(k,v) {
@@ -448,7 +449,7 @@ test('Only valid owner sessions can read and save an ordered set under the gener
       assert.equal(id,'fake-sheet');
       assert.deepEqual([...opts.ranges],["'タスク一覧'!A6:A","'タスク一覧'!J6:J","'タスク一覧'!A3"]);
       return {valueRanges:[{values:[['状態'],['有効'],['有効'],['停止'],['有効'],['有効']]},
-        {values:[['タスクID'],['a'],['b'],['c'],['d'],['d']]},{values:[['稼働中 4件']]}]};
+        {values:[['タスクID'],['a'],['b'],['c'],['d'],['d']]},{values:[['稼働中 ' + activeCount + '件']]}]};
     }}}}
   });
   for (const file of ['Read.gs','Code.gs']) vm.runInContext(readFileSync(new URL('../gas-pages/'+file,import.meta.url),'utf8'),ctx);
@@ -471,6 +472,9 @@ test('Only valid owner sessions can read and save an ordered set under the gener
   }
   assert.equal(invoke({...write,property:'other'}).code,'PIN_INVALID');
   assert.equal(invoke({...write,version:'0'}).code,'PIN_INVALID');
+  activeCount = 5;
+  assert.equal(invoke(write).code,'PIN_INVALID');
+  activeCount = 4;
   assert.equal(properties.DOT_DASHBOARD_PINS_V1,undefined);
   assert.deepEqual(invoke(write),{ok:true,version:1});
   assert.deepEqual(invoke(read).pins,{version:1,keys:[b,a]});
