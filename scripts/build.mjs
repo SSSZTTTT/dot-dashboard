@@ -1,22 +1,32 @@
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 
 const file = name => new URL('../' + name, import.meta.url);
-const source = readFileSync(file('src/Index.html'), 'utf8');
-const demo = readFileSync(file('src/demo.js'), 'utf8');
+const load = name => readFileSync(file(name), 'utf8').replaceAll('\r\n', '\n');
+const check = process.argv.includes('--check');
+function output(name, content) {
+  if (check) {
+    if (load(name) !== content) throw new Error(name + ' is stale. Run node scripts/build.mjs');
+    return;
+  }
+  mkdirSync(new URL('.', file(name)), {recursive: true});
+  writeFileSync(file(name), content);
+}
+
+const source = load('src/Index.html');
+const demo = load('src/demo.js');
 const marker = '/* DEMO_BRANCH */';
 if (!source.includes(marker)) throw new Error('Missing demo insertion point');
-mkdirSync(file('preview'), {recursive: true});
-writeFileSync(file('preview/index.html'), source
+output('preview/index.html', source
   .replace('data-mode="production"', 'data-mode="demo"')
   .replace(marker, () => `if (document.documentElement.dataset.mode === 'demo') {
   document.getElementById('mode').textContent = 'ダミーデータ';
   ${demo.trim()}
 } else`));
-writeFileSync(file('gas/Index.html'), source.replace(marker + '\n', ''));
+output('gas/Index.html', source.replace(marker + '\n', ''));
 
-const read = readFileSync(file('src/Read.gs'), 'utf8');
-writeFileSync(file('gas/Code.gs'), read + '\n' + readFileSync(file('src/Direct.gs'), 'utf8'));
-const pages = readFileSync(file('src/pages.js'), 'utf8');
-const template = readFileSync(file('src/Pages.html'), 'utf8');
+const read = load('src/Read.gs');
+output('gas/Code.gs', read + '\n' + load('src/Direct.gs'));
+const pages = load('src/pages.js');
+const template = load('src/Pages.html');
 if (!template.includes('/* APP */')) throw new Error('Missing Pages insertion point');
-writeFileSync(file('pages/index.html'), template.replace('/* APP */', () => pages + '\ninitPages();'));
+output('pages/index.html', template.replace('/* APP */', () => pages + '\ninitPages();'));

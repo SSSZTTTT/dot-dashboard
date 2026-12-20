@@ -140,9 +140,12 @@ E の「月別集計」は専用集計表の直接リンク 1 行だけに指定
 
 ```sh
 node scripts/build.mjs
+node scripts/build.mjs --check
 node --test tests/pages-gas.test.mjs
 python tests/pages-browser.py
 ```
+
+`--check` は生成物と編集元の一致を改行形式の違いを除いて検証し、ファイルを書き換えません。ビルド対象の gas/ と preview/ は別経路です。Pages 用の gas-pages/ は直接編集し、ビルドでは更新されません。
 
 ブラウザー試験には Python の Playwright と Windows の Chrome または Linux の Chromium を使います。認証・Sheets API はテスト内で模擬します。公開は prototype の pages/ だけを git subtree split --prefix=pages HEAD で取り出して gh-pages に反映します。main の変更は不要です。
 
