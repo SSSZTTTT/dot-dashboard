@@ -147,6 +147,8 @@ python tests/pages-browser.py
 
 `--check` は生成物と編集元の一致を改行形式の違いを除いて検証し、ファイルを書き換えません。ビルド対象の gas/ と preview/ は別経路です。Pages 用の gas-pages/ は直接編集し、ビルドでは更新されません。
 
+WebKit でもタブレットの再読み込み、既読とピン、支出表示を検証する場合は、python -m playwright install webkit で準備し、環境変数 DOT_TEST_WEBKIT=1 を設定して同じブラウザー試験を実行します。
+
 ブラウザー試験には Python の Playwright と Windows の Chrome または Linux の Chromium を使います。認証・Sheets API はテスト内で模擬します。公開は prototype の pages/ だけを git subtree split --prefix=pages HEAD で取り出して gh-pages に反映します。main の変更は不要です。
 
 preview/ は旧レイアウトの架空データ見本、gas/ は旧形式のシート向けの直結サンプルです。公開版はこの2つを利用しません。

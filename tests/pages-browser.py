@@ -507,7 +507,8 @@ def check_highlights(page):
         const list = box('.recent-entries'), button = box('.recent-read');
         return Math.abs(list.width - box('summary').width) < 1 &&
                Math.abs(list.right - button.right) < 1 && button.top >= list.bottom &&
-               list.width >= section.clientWidth - 22 && button.height >= 44;
+               // Compare fractional widths, including the section's two 1px borders.
+               list.width >= section.getBoundingClientRect().width - 24 && button.height >= 44;
     }""")
     changes.locator('summary').click()
     settle_folds(page)
@@ -642,8 +643,6 @@ def check_disclosure_motion(page):
 
 
 def check_related(page):
-    check_highlights(page)
-    check_memos(page)
     page.evaluate("""data => {
         window.origClock = Date.now;
         Date.now = () => Date.parse('2027-03-01T00:00:00+09:00');
@@ -785,7 +784,7 @@ def check_related(page):
         Date.now = () => Date.parse('2027-01-31T14:59:00Z');
         data.tasks[2].monthly = [
             {month:'2027-01',total:0,interim:true,gross:0,points:0,vouchers:0,refunds:0},
-            {month:'2026-12',total:700,gross:700,points:0,vouchers:0,refunds:0,partial:true,
+            {month:'2026-12',total:700,gross:700,points:0,vouchers:0,refunds:0,partial:true,estimated:true,
              sites:[{name:'架空ショップC',total:700}]}];
         data.tasks[1].billingCheckedAt = '2027-01-31T19:00:00+09:00';
         data.tasks[1].monthly = [{month:'2027-01',total:0,interim:true,google:0,apple:0},
@@ -803,8 +802,27 @@ def check_related(page):
     shop.get_by_label('集計年').select_option('2026')
     shop.locator('.month-picker button').click()
     assert shop.locator('.sites strong').inner_text() == '700円'
-    assert '確認できた分' in shop.locator('.sites').inner_text()
-    assert shop.locator('.balance strong').inner_text() == '0円'
+    # Only December is partial and estimated. Folding must preserve the selection
+    # without leaking either badge into January's summary or the billing card.
+    def check_past_month():
+        for label in ('確認できた分', '一部未確認', '概算を含む'):
+            assert label in shop.locator('.sites').inner_text()
+            assert label not in shop.locator('summary').inner_text()
+            assert label not in card.inner_text()
+        assert shop.locator('.balance strong').inner_text() == '0円'
+    check_past_month()
+    shop.locator('summary').click()
+    settle_folds(page)
+    assert shop.locator('.monthly').is_hidden()
+    assert '概算' not in shop.inner_text() and '未確認' not in shop.inner_text()
+    shop.locator('summary').click()
+    settle_folds(page)
+    check_past_month()
+    shop.get_by_role('button', name='翌月').click()
+    assert shop.locator('.amounts strong').inner_text() == '0円'
+    assert '概算' not in shop.inner_text() and '未確認' not in shop.inner_text()
+    shop.get_by_role('button', name='前月').click()
+    check_past_month()
     assert page.evaluate('document.documentElement.scrollWidth === innerWidth')
     card.locator('summary').click()
     assert '月途中' not in amounts.inner_text()
@@ -1011,6 +1029,7 @@ def check_read_sync(browser,address,source):
             data['tasks'][1]['action']='要確認'
             task=data['tasks'][2]
             task['key']='f'*64
+            data['pins']={'version':1,'keys':[task['key']]}
             marks=[current['amount']]+current['links']
             task['comparison']={'period':'9'*64,'amount':marks[0]*64,'links':[m*64 for m in marks[1:]]}
             at=1838289600000 + tick*1000
@@ -1050,9 +1069,14 @@ def check_read_sync(browser,address,source):
         page.locator('.urgent').wait_for()
         assert not page.locator('.recent-changes').count()
         return page
+    def check_pin(page):
+        pinned=page.locator('#tasks > ul > li').first
+        assert pinned.locator('h3').inner_text()==fixture['tasks'][2]['title']
+        assert pinned.locator('.pin').get_attribute('aria-pressed')=='true'
     def reload(page, expected):
         page.reload()
         page.locator('.urgent').wait_for()
+        check_pin(page)
         assert page.locator('.recent-changes').count()==int(expected)
         if expected:
             assert page.locator('.recent-read').is_hidden()
@@ -1063,6 +1087,7 @@ def check_read_sync(browser,address,source):
         page.locator('.recent-read').evaluate('button=>{button.click();button.click()}')
         page.locator('.recent-changes').wait_for(state='detached')
         assert page.locator('.urgent').is_visible()
+        check_pin(page)
     phone,pc=device(320),device(1280)
     current['amount']='b'
     reload(phone,True)
@@ -1563,6 +1588,18 @@ with sync_playwright() as playwright:
     binary = r'C:\Program Files\Google\Chrome\Application\chrome.exe' if os.name == 'nt' else '/usr/bin/chromium'
     browser = playwright.chromium.launch(executable_path=binary)
     html = (pages / 'index.html').read_text(encoding='utf8')
+    if os.getenv('DOT_TEST_WEBKIT') == '1':
+        webkit = playwright.webkit.launch()
+        check_tablet_reload(webkit,origin+'/',html)
+        check_read_sync(webkit,origin+'/',html)
+        tablet = webkit.new_page(viewport={'width':820,'height':1180},is_mobile=True,has_touch=True)
+        tablet.route(origin+'/',lambda r:r.fulfill(content_type='text/html',body=html))
+        tablet.route(origin+'/config.js',lambda r:r.fulfill(content_type='application/javascript',body=''))
+        tablet.goto(origin+'/')
+        check_highlights(tablet)
+        check_related(tablet)
+        webkit.close()
+        print('PASS WebKit tablet highlights and spending')
     check_viewport_panel(browser,origin+'/',html)
     check_viewport(browser,origin+'/',html)
     check_tablet_reload(browser,origin+'/',html)
@@ -1579,6 +1616,8 @@ with sync_playwright() as playwright:
         desktop.set_viewport_size({'width':width,'height':900})
         check_link_hits(desktop)
         check_pins(desktop)
+    check_highlights(desktop)
+    check_memos(desktop)
     check_related(desktop)
     check_card_grid(desktop)
     check_disclosure_motion(desktop)
