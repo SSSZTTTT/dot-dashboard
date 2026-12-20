@@ -166,6 +166,44 @@ def check_tablet_reload(browser,address,source):
         ctx.close()
 
 
+def check_late_zoom(browser,address,source):
+    # Simulate restoration after pageshow, independently of the app's data refresh.
+    for w,h in [(744,1133),(1133,744)]:
+        ctx=browser.new_context(viewport={'width':w,'height':h},is_mobile=True,has_touch=True)
+        ctx.route(address,lambda r:r.fulfill(content_type='text/html',body=source))
+        ctx.route(address+'config.js',lambda r:r.fulfill(content_type='application/javascript',
+            body='window.DOT_PAGES_CONFIG={endpoint:'+json.dumps(endpoint)+'};'))
+        def resume(route):
+            req=json.loads(parse_qs(route.request.post_data)['payload'][0])
+            assert req['action']=='resume' and req['token']==test_token
+            reply={'type':'DOT_DASHBOARD_REPLY','nonce':req['nonce'],'result':{'ok':True,'data':fixture}}
+            route.fulfill(content_type='text/html',body='<script>top.postMessage('+json.dumps(reply)+','+json.dumps('/'.join(address.split('/')[:3]))+');</script>')
+        ctx.route(endpoint,resume)
+        page=ctx.new_page()
+        page.set_default_timeout(5000)
+        page.add_init_script("if(window===top)localStorage.setItem('dot-dashboard.session.v1',JSON.stringify(%s))" %
+            json.dumps(dict(endpoint=endpoint,token=test_token)))
+        cdp=ctx.new_cdp_session(page)
+        page.goto(address)
+        for manual in (False,True):
+            page.reload()
+            page.locator('#refresh').wait_for()
+            page.wait_for_timeout(450)
+            if manual:
+                page.evaluate("document.body.dispatchEvent(new Event('touchstart',{bubbles:true}))")
+            cdp.send('Emulation.setPageScaleFactor',{'pageScaleFactor':1.49})
+            page.wait_for_timeout(550)
+            if manual:
+                with page.expect_response(endpoint):
+                    page.locator('#refresh').evaluate('button=>button.click()')
+                page.locator('#refresh').wait_for()
+            scale=page.evaluate('visualViewport.scale')
+            print('manual' if manual else 'restored',w,scale)
+            assert abs(scale-(1.49 if manual else 1))<.01
+            cdp.send('Emulation.setPageScaleFactor',{'pageScaleFactor':1})
+        ctx.close()
+
+
 def check_task_tools(browser,address,source):
     ctx=browser.new_context(viewport={'width':390,'height':844},is_mobile=True,has_touch=True)
     ctx.route(address,lambda r:r.fulfill(content_type='text/html',body=source))
@@ -1558,6 +1596,7 @@ with sync_playwright() as playwright:
     check_viewport_panel(browser,origin+'/',html)
     check_viewport(browser,origin+'/',html)
     check_tablet_reload(browser,origin+'/',html)
+    check_late_zoom(browser,origin+'/',html)
     check_task_tools(browser,origin+'/',html)
     check_lost_save(browser,origin+'/',html)
     check_personal(browser,origin+'/',html)

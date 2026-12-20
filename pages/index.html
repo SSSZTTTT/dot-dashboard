@@ -2223,21 +2223,40 @@ function initPages() {
     client = undefined;
     resetView();
   });
-  // Only correct restored magnification on a browser reload, after layout.
-  // Never reset a pinch on in-page refresh, history restore or rotation.
-  if (performance.getEntriesByType('navigation')[0]?.type === 'reload' &&
+  // Safari can restore pinch magnification after the first pageshow frame.
+  // Stop on the first interaction, so even an immediate manual pinch wins.
+  const navigation = performance.getEntriesByType('navigation')[0];
+  const reloaded = navigation ? navigation.type === 'reload' : performance.navigation?.type === 1;
+  const view = window.visualViewport;
+  if (reloaded && view &&
       matchMedia('(any-pointer:coarse) and (min-width:700px) and (min-height:600px)').matches) {
-    let touched = false;
-    window.addEventListener('touchstart', () => { touched = true; }, {once:true, passive:true});
-    window.addEventListener('pageshow', event => {
-      if (event.persisted || !window.visualViewport) return;
-      requestAnimationFrame(() => {
-        const view = window.visualViewport;
-        if (!touched && view.scale > 1.01 && view.width + 1 < document.documentElement.clientWidth) {
+    const events = ['touchstart','pointerdown','gesturestart','wheel','keydown','click','pagehide','orientationchange'];
+    let frame, timer;
+    function stop() {
+      for (const name of events) window.removeEventListener(name,stop,true);
+      window.removeEventListener('pageshow',start);
+      view.removeEventListener('resize',schedule);
+      clearTimeout(timer);
+      cancelAnimationFrame(frame);
+    }
+    function schedule() {
+      if (frame) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        if (view.scale > 1.01 && view.width + 1 < document.documentElement.clientWidth) {
+          stop();
           document.querySelector('meta[name=viewport]').content = 'width=device-width, initial-scale=1';
         }
       });
-    }, {once:true});
+    }
+    function start(event) {
+      if (event.persisted) return stop();
+      view.addEventListener('resize',schedule);
+      timer = setTimeout(stop,4000);
+      schedule();
+    }
+    for (const name of events) window.addEventListener(name,stop,{capture:true,passive:true});
+    window.addEventListener('pageshow',start,{once:true});
   }
   window.addEventListener('pageshow', event => {
     if (event.persisted) reloadDashboard();
