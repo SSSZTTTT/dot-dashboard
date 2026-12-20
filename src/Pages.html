@@ -151,8 +151,7 @@ details[open]>summary .chev{transform:rotate(180deg)}
 .check strong{color:var(--text);font-weight:500}
 .check .warning{color:var(--amber)}
 .log{display:grid;gap:4px;margin-top:10px}
-.log li{color:var(--sub);font-size:12px}
-.log li{display:flex;justify-content:space-between}
+.log li{color:var(--sub);font-size:12px;display:flex;justify-content:space-between}
 .stage strong{font-weight:600}
 .meter{gap:4px;margin-top:7px}
 .milestones{display:grid;align-items:start;grid-template-columns:repeat(var(--stops),minmax(0,1fr));gap:0;position:relative;margin:12px -6px 0}
@@ -248,8 +247,7 @@ summary>.memo-line b{flex:1 1 86px;min-width:0;white-space:nowrap;overflow:hidde
   summary{padding:10px 12px}
 }
 @media(max-width:365px){.run time{font-size:11px}}
-.highlights .recent-changes{padding:0 10px}.recent-layout,.recent-layout details{width:100%;min-width:0}.recent-layout summary{display:flex;align-items:center;justify-content:space-between;gap:5px;min-height:44px;color:var(--blue);font-size:12px;font-weight:600;list-style:none}.recent-layout summary::-webkit-details-marker{display:none}.recent-layout summary svg{transform:none;flex:none}.recent-layout details[open] summary svg{transform:rotate(180deg)}.recent-actions{display:flex;justify-content:flex-end;border-top:1px solid var(--line)}.highlights button.recent-read{width:auto;min-height:44px;padding:0 8px;white-space:nowrap;font-size:12px;color:#a8d3ff;text-decoration:underline;text-underline-offset:3px}.recent-layout summary:focus-visible,.highlights button.recent-read:focus-visible{outline:2px solid var(--blue);outline-offset:-2px}
-.recent-actions{align-items:center;gap:6px}
+.highlights .recent-changes{padding:0 10px}.recent-layout,.recent-layout details{width:100%;min-width:0}.recent-layout summary{display:flex;align-items:center;justify-content:space-between;gap:5px;min-height:44px;color:var(--blue);font-size:12px;font-weight:600;list-style:none}.recent-layout summary::-webkit-details-marker{display:none}.recent-layout summary svg{transform:none;flex:none}.recent-layout details[open] summary svg{transform:rotate(180deg)}.recent-actions{display:flex;justify-content:flex-end;align-items:center;gap:6px;border-top:1px solid var(--line)}.highlights button.recent-read{width:auto;min-height:44px;padding:0 8px;white-space:nowrap;font-size:12px;color:#a8d3ff;text-decoration:underline;text-underline-offset:3px}.recent-layout summary:focus-visible,.highlights button.recent-read:focus-visible{outline:2px solid var(--blue);outline-offset:-2px}
 .recent-actions [role=status]{font-size:12px;color:var(--amber);overflow-wrap:anywhere}
 .recent-actions button{flex-shrink:0}
 #personal h2{font-size:16px;margin-bottom:8px}
@@ -259,7 +257,7 @@ summary>.memo-line b{flex:1 1 86px;min-width:0;white-space:nowrap;overflow:hidde
 .manual .state{margin-left:auto}
 .manual .info p{display:block;white-space:pre-wrap;user-select:text;-webkit-user-select:text;font-size:14px;line-height:1.7;margin-bottom:10px}
 .manual .chev{flex:none}
-.own-actions{display:flex;gap:8px}
+.own-actions{display:flex;gap:8px;justify-content:flex-end}
 #taskStatus{color:var(--amber);text-align:right}
 #personal small{overflow-wrap:anywhere}
 #personal form{display:grid;gap:10px;margin-bottom:10px}
@@ -268,7 +266,6 @@ summary>.memo-line b{flex:1 1 86px;min-width:0;white-space:nowrap;overflow:hidde
 #personal input[type=date]{min-height:44px;appearance:none}
 .manual .info>div:not(.own-actions){color:var(--sub);margin-bottom:6px}
 #personal label{font-size:13px;color:var(--sub)}
-.own-actions{justify-content:flex-end}
 #personal [role=status]{color:var(--amber)}
 </style>
 </head>

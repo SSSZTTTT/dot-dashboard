@@ -151,8 +151,7 @@ details[open]>summary .chev{transform:rotate(180deg)}
 .check strong{color:var(--text);font-weight:500}
 .check .warning{color:var(--amber)}
 .log{display:grid;gap:4px;margin-top:10px}
-.log li{color:var(--sub);font-size:12px}
-.log li{display:flex;justify-content:space-between}
+.log li{color:var(--sub);font-size:12px;display:flex;justify-content:space-between}
 .stage strong{font-weight:600}
 .meter{gap:4px;margin-top:7px}
 .milestones{display:grid;align-items:start;grid-template-columns:repeat(var(--stops),minmax(0,1fr));gap:0;position:relative;margin:12px -6px 0}
@@ -248,8 +247,7 @@ summary>.memo-line b{flex:1 1 86px;min-width:0;white-space:nowrap;overflow:hidde
   summary{padding:10px 12px}
 }
 @media(max-width:365px){.run time{font-size:11px}}
-.highlights .recent-changes{padding:0 10px}.recent-layout,.recent-layout details{width:100%;min-width:0}.recent-layout summary{display:flex;align-items:center;justify-content:space-between;gap:5px;min-height:44px;color:var(--blue);font-size:12px;font-weight:600;list-style:none}.recent-layout summary::-webkit-details-marker{display:none}.recent-layout summary svg{transform:none;flex:none}.recent-layout details[open] summary svg{transform:rotate(180deg)}.recent-actions{display:flex;justify-content:flex-end;border-top:1px solid var(--line)}.highlights button.recent-read{width:auto;min-height:44px;padding:0 8px;white-space:nowrap;font-size:12px;color:#a8d3ff;text-decoration:underline;text-underline-offset:3px}.recent-layout summary:focus-visible,.highlights button.recent-read:focus-visible{outline:2px solid var(--blue);outline-offset:-2px}
-.recent-actions{align-items:center;gap:6px}
+.highlights .recent-changes{padding:0 10px}.recent-layout,.recent-layout details{width:100%;min-width:0}.recent-layout summary{display:flex;align-items:center;justify-content:space-between;gap:5px;min-height:44px;color:var(--blue);font-size:12px;font-weight:600;list-style:none}.recent-layout summary::-webkit-details-marker{display:none}.recent-layout summary svg{transform:none;flex:none}.recent-layout details[open] summary svg{transform:rotate(180deg)}.recent-actions{display:flex;justify-content:flex-end;align-items:center;gap:6px;border-top:1px solid var(--line)}.highlights button.recent-read{width:auto;min-height:44px;padding:0 8px;white-space:nowrap;font-size:12px;color:#a8d3ff;text-decoration:underline;text-underline-offset:3px}.recent-layout summary:focus-visible,.highlights button.recent-read:focus-visible{outline:2px solid var(--blue);outline-offset:-2px}
 .recent-actions [role=status]{font-size:12px;color:var(--amber);overflow-wrap:anywhere}
 .recent-actions button{flex-shrink:0}
 #personal h2{font-size:16px;margin-bottom:8px}
@@ -259,7 +257,7 @@ summary>.memo-line b{flex:1 1 86px;min-width:0;white-space:nowrap;overflow:hidde
 .manual .state{margin-left:auto}
 .manual .info p{display:block;white-space:pre-wrap;user-select:text;-webkit-user-select:text;font-size:14px;line-height:1.7;margin-bottom:10px}
 .manual .chev{flex:none}
-.own-actions{display:flex;gap:8px}
+.own-actions{display:flex;gap:8px;justify-content:flex-end}
 #taskStatus{color:var(--amber);text-align:right}
 #personal small{overflow-wrap:anywhere}
 #personal form{display:grid;gap:10px;margin-bottom:10px}
@@ -268,7 +266,6 @@ summary>.memo-line b{flex:1 1 86px;min-width:0;white-space:nowrap;overflow:hidde
 #personal input[type=date]{min-height:44px;appearance:none}
 .manual .info>div:not(.own-actions){color:var(--sub);margin-bottom:6px}
 #personal label{font-size:13px;color:var(--sub)}
-.own-actions{justify-content:flex-end}
 #personal [role=status]{color:var(--amber)}
 </style>
 </head>
@@ -1253,11 +1250,11 @@ async function savePins(keys) {
   try {
     const result = await request('savePins',{token:session,version:state.version,keys,personal:state.personal});
     if (syncPins !== state) return;
-    if (result?.code === 'AUTH_REQUIRED') {resetView(); void restoreSession(); return;}
+    if (result?.code === 'AUTH_REQUIRED') return reloadDashboard();
     if (!result?.ok && result?.code !== 'PIN_CONFLICT') throw Error();
     const check = await request('readPins',{token:session});
     if (syncPins !== state) return;
-    if (check?.code === 'AUTH_REQUIRED') {resetView(); void restoreSession(); return;}
+    if (check?.code === 'AUTH_REQUIRED') return reloadDashboard();
     if (!check?.ok || !Array.isArray(check.pins?.keys) || !Number.isSafeInteger(check.pins.version)) throw Error();
     const remote = check.pins;
     const confirmed = result.ok && result.version === remote.version && JSON.stringify(keys) === JSON.stringify(remote.keys);
@@ -1297,7 +1294,7 @@ function arrangePins(list) {
   const fold = list.fold;
   const sorted = [...list.children,...(list.spending?.children || []),...(fold?.grid.children || [])].sort((a,b) =>
     priority(a) - priority(b) || a.baseIndex - b.baseIndex);
-  sorted.forEach((item,i) => {
+  sorted.forEach(item => {
     const button = item.querySelector('.pin');
     if (button) {
       const pinned = pins.has(item.cardKey);
@@ -1864,6 +1861,19 @@ function todayView(rows) {
   };
 }
 
+// Only the all view moves completed tasks into the archive.
+function taskGroups(tasks, active) {
+  return [
+    ['all', 'すべて', active],
+    ['review', '要確認', tasks.filter(row => row.review)],
+    ['progress', '進捗', tasks.filter(row => row.progress?.visible === true)
+      .sort((a,b) => Date.parse(b.progress.at) - Date.parse(a.progress.at))],
+    ['upcoming', '次回予定', tasks.filter(row => row.nextAt)
+      .sort((a, b) => Date.parse(a.nextAt) - Date.parse(b.nextAt))],
+    ['waiting', '待機中', tasks.filter(row => row.waiting)]
+  ];
+}
+
 function showDashboard(input) {
   const data = displaySnapshot(input);
   regularStatus.textContent = data.regularWarning || '';
@@ -1891,15 +1901,7 @@ function showDashboard(input) {
       }
       syncPins.hidden = new Set(done.map(row=>row.key));
     }
-    const groups = [
-      ['all', 'すべて', active],
-      ['review', '要確認', data.tasks.filter(row => row.review)],
-      ['progress', '進捗', data.tasks.filter(row => row.progress?.visible === true)
-        .sort((a,b) => Date.parse(b.progress.at) - Date.parse(a.progress.at))],
-      ['upcoming', '次回予定', data.tasks.filter(row => row.nextAt)
-        .sort((a, b) => Date.parse(a.nextAt) - Date.parse(b.nextAt))],
-      ['waiting', '待機中', data.tasks.filter(row => row.waiting)]
-    ];
+    const groups = taskGroups(data.tasks, active);
     filters.replaceChildren();
     filterSelect.replaceChildren();
     filterSelect.onchange = ()=>select(filterSelect.value,groups[filterSelect.selectedIndex][2]);
@@ -2012,6 +2014,11 @@ function showDashboard(input) {
   login.hidden = true;
 }
 
+function reloadDashboard() {
+  resetView();
+  void restoreSession();
+}
+
 async function restoreSession() {
   const token = storedSession() || session;
   if (!token) return prepare();
@@ -2041,6 +2048,12 @@ async function restoreSession() {
   }
 }
 
+function loginFailed() {
+  client = undefined;
+  unavailable('AUTH_REQUIRED');
+  login.disabled = false;
+}
+
 async function prepare() {
   snapshot = undefined;
   const current = ++generation;
@@ -2067,12 +2080,10 @@ async function prepare() {
       state: challenge.state,
       callback: async response => {
         if (current !== generation) return;
-        client = undefined;
         if (response.error || response.state !== challenge.state || !response.code) {
-          unavailable('AUTH_REQUIRED');
-          login.disabled = false;
-          return;
+          return loginFailed();
         }
+        client = undefined;
         message.textContent = '本人確認と読み込みを行っています…';
         try {
           const result = await request('read', {code: response.code, state: challenge.state, bindingSecret});
@@ -2093,9 +2104,7 @@ async function prepare() {
       },
       error_callback: () => {
         if (current !== generation) return;
-        client = undefined;
-        unavailable('AUTH_REQUIRED');
-        login.disabled = false;
+        loginFailed();
       }
     });
     message.textContent = 'Google アカウントで本人確認してください。';
@@ -2141,9 +2150,7 @@ function initPages() {
     try {
       client.requestCode();
     } catch (_) {
-      client = undefined;
-      unavailable('AUTH_REQUIRED');
-      login.disabled = false;
+      loginFailed();
     }
   });
   clear.addEventListener('click', logout);
@@ -2154,8 +2161,7 @@ function initPages() {
   window.addEventListener('storage', event => {
     if ((event.key === storageKey || event.key === null) && session && storedSession() !== session) {
       session = undefined;
-      resetView();
-      void restoreSession();
+      reloadDashboard();
     }
   });
   window.addEventListener('pagehide', () => {
@@ -2164,10 +2170,7 @@ function initPages() {
     resetView();
   });
   window.addEventListener('pageshow', event => {
-    if (event.persisted) {
-      resetView();
-      void restoreSession();
-    }
+    if (event.persisted) reloadDashboard();
   });
   void restoreSession();
 }

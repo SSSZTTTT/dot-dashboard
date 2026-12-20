@@ -936,11 +936,11 @@ async function savePins(keys) {
   try {
     const result = await request('savePins',{token:session,version:state.version,keys,personal:state.personal});
     if (syncPins !== state) return;
-    if (result?.code === 'AUTH_REQUIRED') {resetView(); void restoreSession(); return;}
+    if (result?.code === 'AUTH_REQUIRED') return reloadDashboard();
     if (!result?.ok && result?.code !== 'PIN_CONFLICT') throw Error();
     const check = await request('readPins',{token:session});
     if (syncPins !== state) return;
-    if (check?.code === 'AUTH_REQUIRED') {resetView(); void restoreSession(); return;}
+    if (check?.code === 'AUTH_REQUIRED') return reloadDashboard();
     if (!check?.ok || !Array.isArray(check.pins?.keys) || !Number.isSafeInteger(check.pins.version)) throw Error();
     const remote = check.pins;
     const confirmed = result.ok && result.version === remote.version && JSON.stringify(keys) === JSON.stringify(remote.keys);
@@ -980,7 +980,7 @@ function arrangePins(list) {
   const fold = list.fold;
   const sorted = [...list.children,...(list.spending?.children || []),...(fold?.grid.children || [])].sort((a,b) =>
     priority(a) - priority(b) || a.baseIndex - b.baseIndex);
-  sorted.forEach((item,i) => {
+  sorted.forEach(item => {
     const button = item.querySelector('.pin');
     if (button) {
       const pinned = pins.has(item.cardKey);
@@ -1547,6 +1547,19 @@ function todayView(rows) {
   };
 }
 
+// Only the all view moves completed tasks into the archive.
+function taskGroups(tasks, active) {
+  return [
+    ['all', 'すべて', active],
+    ['review', '要確認', tasks.filter(row => row.review)],
+    ['progress', '進捗', tasks.filter(row => row.progress?.visible === true)
+      .sort((a,b) => Date.parse(b.progress.at) - Date.parse(a.progress.at))],
+    ['upcoming', '次回予定', tasks.filter(row => row.nextAt)
+      .sort((a, b) => Date.parse(a.nextAt) - Date.parse(b.nextAt))],
+    ['waiting', '待機中', tasks.filter(row => row.waiting)]
+  ];
+}
+
 function showDashboard(input) {
   const data = displaySnapshot(input);
   regularStatus.textContent = data.regularWarning || '';
@@ -1574,15 +1587,7 @@ function showDashboard(input) {
       }
       syncPins.hidden = new Set(done.map(row=>row.key));
     }
-    const groups = [
-      ['all', 'すべて', active],
-      ['review', '要確認', data.tasks.filter(row => row.review)],
-      ['progress', '進捗', data.tasks.filter(row => row.progress?.visible === true)
-        .sort((a,b) => Date.parse(b.progress.at) - Date.parse(a.progress.at))],
-      ['upcoming', '次回予定', data.tasks.filter(row => row.nextAt)
-        .sort((a, b) => Date.parse(a.nextAt) - Date.parse(b.nextAt))],
-      ['waiting', '待機中', data.tasks.filter(row => row.waiting)]
-    ];
+    const groups = taskGroups(data.tasks, active);
     filters.replaceChildren();
     filterSelect.replaceChildren();
     filterSelect.onchange = ()=>select(filterSelect.value,groups[filterSelect.selectedIndex][2]);
@@ -1695,6 +1700,11 @@ function showDashboard(input) {
   login.hidden = true;
 }
 
+function reloadDashboard() {
+  resetView();
+  void restoreSession();
+}
+
 async function restoreSession() {
   const token = storedSession() || session;
   if (!token) return prepare();
@@ -1724,6 +1734,12 @@ async function restoreSession() {
   }
 }
 
+function loginFailed() {
+  client = undefined;
+  unavailable('AUTH_REQUIRED');
+  login.disabled = false;
+}
+
 async function prepare() {
   snapshot = undefined;
   const current = ++generation;
@@ -1750,12 +1766,10 @@ async function prepare() {
       state: challenge.state,
       callback: async response => {
         if (current !== generation) return;
-        client = undefined;
         if (response.error || response.state !== challenge.state || !response.code) {
-          unavailable('AUTH_REQUIRED');
-          login.disabled = false;
-          return;
+          return loginFailed();
         }
+        client = undefined;
         message.textContent = '本人確認と読み込みを行っています…';
         try {
           const result = await request('read', {code: response.code, state: challenge.state, bindingSecret});
@@ -1776,9 +1790,7 @@ async function prepare() {
       },
       error_callback: () => {
         if (current !== generation) return;
-        client = undefined;
-        unavailable('AUTH_REQUIRED');
-        login.disabled = false;
+        loginFailed();
       }
     });
     message.textContent = 'Google アカウントで本人確認してください。';
@@ -1824,9 +1836,7 @@ function initPages() {
     try {
       client.requestCode();
     } catch (_) {
-      client = undefined;
-      unavailable('AUTH_REQUIRED');
-      login.disabled = false;
+      loginFailed();
     }
   });
   clear.addEventListener('click', logout);
@@ -1837,8 +1847,7 @@ function initPages() {
   window.addEventListener('storage', event => {
     if ((event.key === storageKey || event.key === null) && session && storedSession() !== session) {
       session = undefined;
-      resetView();
-      void restoreSession();
+      reloadDashboard();
     }
   });
   window.addEventListener('pagehide', () => {
@@ -1847,10 +1856,7 @@ function initPages() {
     resetView();
   });
   window.addEventListener('pageshow', event => {
-    if (event.persisted) {
-      resetView();
-      void restoreSession();
-    }
+    if (event.persisted) reloadDashboard();
   });
   void restoreSession();
 }
