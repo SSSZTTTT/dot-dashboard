@@ -2154,22 +2154,15 @@ function viewportCheck() {
   const root = document.documentElement;
   // Freeze a short result so selecting text cannot change the reading.
   let reason = 'A', first, frame;
-  const timers = [];
+  let timer;
   function diagnose(code) {
     const percent = view ? Math.round(view.scale*100) : 0;
     result.textContent = '診断 '+code+'-'+percent;
     measure();
   }
-  noteViewportCheck = code => {
-    reason = code;
-    if (code === 'F') {
-      timers.push(setTimeout(() => {
-        if (noteViewportCheck && reason === 'F' && view.scale <= 1.01) reason = 'G';
-      },400));
-    }
-  };
+  noteViewportCheck = code => { reason = code; };
   function finishCheck() {
-    timers.push(setTimeout(() => diagnose(reason),5000));
+    timer = setTimeout(() => diagnose(reason),5000);
   }
   if (document.readyState === 'complete') finishCheck();
   else window.addEventListener('pageshow',finishCheck,{once:true});
@@ -2198,7 +2191,7 @@ function viewportCheck() {
   view?.addEventListener('scroll',schedule);
   stopViewportCheck = () => {
     noteViewportCheck = undefined;
-    timers.forEach(id=>clearTimeout(id));
+    clearTimeout(timer);
     window.removeEventListener('pageshow',finishCheck);
     observer?.disconnect();
     window.removeEventListener('resize',schedule);
@@ -2214,12 +2207,41 @@ function viewportCheck() {
 window.addEventListener('hashchange',viewportCheck);
 viewportCheck();
 
+// A reload may restore Safari's old pinch scale even after pageshow.
+// Start a fresh navigation before session restoration. The temporary marker
+// guards against a second redirect even if Safari classifies it as a reload.
+function reopenTabletReload() {
+  const url = new URL(location.href);
+  const marker = 'dot-reopen';
+  if (url.searchParams.has(marker)) {
+    url.searchParams.delete(marker);
+    try { history.replaceState(history.state,'',url.href); } catch (_) {}
+    noteViewportCheck?.('R');
+    return false;
+  }
+  const navigation = performance.getEntriesByType('navigation')[0];
+  const reload = navigation ? navigation.type === 'reload' : performance.navigation?.type === 1;
+  if (reload && matchMedia('(any-pointer:coarse) and (min-width:700px) and (min-height:600px)').matches) {
+    url.searchParams.set(marker,'1');
+    try {
+      location.replace(url.href);
+      return true;
+    } catch (_) {
+      noteViewportCheck?.('X');
+      return false;
+    }
+  }
+  noteViewportCheck?.(reload ? 'B' : 'N');
+  return false;
+}
+
 function initPages() {
   if (window.top !== window || location.protocol !== 'https:' ||
       !/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(endpoint || '')) {
     unavailable('UNCONFIGURED');
     return;
   }
+  if (reopenTabletReload()) return;
   login.addEventListener('click', () => {
     if (!client) {
       void restoreSession();
@@ -2248,48 +2270,6 @@ function initPages() {
     client = undefined;
     resetView();
   });
-  // Safari can restore pinch magnification after the first pageshow frame.
-  // Stop on the first interaction, so even an immediate manual pinch wins.
-  const navigation = performance.getEntriesByType('navigation')[0];
-  const reloaded = navigation ? navigation.type === 'reload' : performance.navigation?.type === 1;
-  const view = window.visualViewport;
-  noteViewportCheck?.(reloaded ? 'B' : (navigation || performance.navigation ? 'N' : 'U'));
-  if (reloaded && view &&
-      matchMedia('(any-pointer:coarse) and (min-width:700px) and (min-height:600px)').matches) {
-    const events = ['touchstart','pointerdown','gesturestart','wheel','keydown','click','pagehide','orientationchange'];
-    noteViewportCheck?.('C');
-    let frame, timer;
-    function stop(event) {
-      if (event) noteViewportCheck?.('D');
-      for (const name of events) window.removeEventListener(name,stop,true);
-      window.removeEventListener('pageshow',start);
-      view.removeEventListener('resize',schedule);
-      clearTimeout(timer);
-      cancelAnimationFrame(frame);
-    }
-    function schedule() {
-      if (frame) return;
-      frame = requestAnimationFrame(() => {
-        frame = 0;
-        if (view.scale > 1.01 && view.width + 1 < document.documentElement.clientWidth) {
-          stop();
-          noteViewportCheck?.('F');
-          document.querySelector('meta[name=viewport]').content = 'width=device-width, initial-scale=1';
-        }
-      });
-    }
-    function start(event) {
-      if (event.persisted) return stop();
-      view.addEventListener('resize',schedule);
-      timer = setTimeout(() => {
-        noteViewportCheck?.(view.scale > 1.01 ? 'E' : 'T');
-        stop();
-      },4000);
-      schedule();
-    }
-    for (const name of events) window.addEventListener(name,stop,{capture:true,passive:true});
-    window.addEventListener('pageshow',start,{once:true});
-  }
   window.addEventListener('pageshow', event => {
     if (event.persisted) reloadDashboard();
   });
