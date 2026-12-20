@@ -61,6 +61,32 @@ function createSpendingView({element, icon, timestamp}) {
   }
 
   const yen = value => value.toLocaleString('ja-JP') + '円';
+  function compareMonths(key,entries) {
+    const today = new Date(Date.now()+9*3600000).toISOString().slice(0,10);
+    const current = key===today.slice(0,7);
+    const previousEnd = new Date(Date.parse(key+'-01T00:00:00Z')-86400000).toISOString();
+    const previous = previousEnd.slice(0,7);
+    const day = Number(today.slice(8));
+    const end = Math.min(day,Number(previousEnd.slice(8,10)));
+    const period = current ? key+'（1〜'+day+'日）と '+previous+'（1〜'+end+'日）' :
+      key+' 全月と '+previous+' 全月';
+    const a = entries.get(key), b = entries.get(previous);
+    // Monthly totals and per-shop aggregates have no transaction dates.
+    let result = '比較不可';
+    if (current) result += '（日別データなし）';
+    else if (key<today.slice(0,7) && [a,b].every(v=>Number.isSafeInteger(v?.total) && !v.interim && !v.partial)) {
+      const diff = a.total-b.total;
+      if (Number.isSafeInteger(diff)) result = (diff>0 ? '+' : '')+yen(diff);
+    }
+    const notes = [];
+    if (current) return ['前月比 '+result,period].join('\n');
+    for (const item of [a,b]) {
+      if (item?.partial) notes.push(item.month+' 一部未確認');
+      if (item?.estimated) notes.push(item.month+' 概算を含む');
+    }
+    return ['前月比 '+result,period,...notes].join('\n');
+  }
+
   function monthlyPanel(months) {
     const panel = element('section');
     panel.className = 'monthly';
@@ -119,7 +145,9 @@ function createSpendingView({element, icon, timestamp}) {
       output.hidden = !output.hidden;
       deductions.setAttribute('aria-expanded', String(!output.hidden));
     });
-    panel.append(controls, picker, sites, deductions, output);
+    const comparison = element('div');
+    comparison.className = 'comparison';
+    panel.append(controls, picker, sites, deductions, output, comparison);
     function line(name, value, tag = 'b') {
       const item = element('div');
       item.append(element('span', name), element(tag, value));
@@ -143,6 +171,7 @@ function createSpendingView({element, icon, timestamp}) {
         }
       }
       month.value = key;
+      comparison.textContent = compareMonths(key,entries);
       const entry = entries.get(key);
       const known = Number.isSafeInteger(entry?.total);
       sites.replaceChildren();

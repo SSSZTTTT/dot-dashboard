@@ -775,7 +775,8 @@ function arrangePins(list) {
   const priority = item => syncPins ? rank.get(item.cardKey) ?? Infinity : Number(!pins.has(item.cardKey));
   list.spending?.endMotion?.();
   const fold = list.fold;
-  const sorted = [...list.children,...(list.spending?.children || []),...(fold?.grid.children || [])].sort((a,b) =>
+  const later = list.later, today = jstDay();
+  const sorted = [...list.children,...(later?.grid.children || []),...(list.spending?.children || []),...(fold?.grid.children || [])].sort((a,b) =>
     priority(a) - priority(b) || a.baseIndex - b.baseIndex);
   sorted.forEach(item => {
     const button = item.querySelector('.pin');
@@ -784,10 +785,16 @@ function arrangePins(list) {
       button.setAttribute('aria-pressed', String(pinned));
       button.title = pinned ? 'ピン留めを解除' : 'ピン留め';
     }
-    const dest = list.spending && item.spending ? list.spending :
+    const dest = later && deferredUntil(item.deferred,today) ? later.grid : list.spending && item.spending ? list.spending :
       fold && item.routine && !pins.has(item.cardKey) ? fold.grid : list;
     dest.append(item);
   });
+  if (later) {
+    const count = later.grid.childElementCount;
+    later.section.hidden = !count;
+    later.toggle.replaceChildren('あとで確認（'+count+'）',icon('chev'));
+    positionCards(later.grid);
+  }
   if (fold) {
     const count = fold.grid.childElementCount;
     fold.section.hidden = !count;
@@ -1083,9 +1090,89 @@ function personalSaveCheck(before, sent, fresh) {
     sent.state === '完了' && previous === '返信待ち' ? before.checkOn : '';
   const sameProgress = sent.state === before.state && sent.memo.trim() === before.memo;
   return after.title === sent.title.trim() && after.state === sent.state && after.memo === sent.memo.trim() &&
+    (!sent.options || Object.entries(sent.options).every(([key,value])=>after[key]===value)) &&
     after.due === sent.due && (after.checkOn ?? '') === (checkOn ?? '') &&
     (sent.state !== '完了' || after.previous === previous) &&
     (!sameProgress || after.progressAt === before.progressAt) ? 'confirmed' : 'conflict';
+}
+
+function jstDay(now=Date.now()) {
+  return new Date(now+9*3600000).toISOString().slice(0,10);
+}
+function taskOptions(row) {
+  const {reminder='',notifyOn='',kind='',amount='',procedure='',defer='',returnOn=''} = row || {};
+  return {reminder,notifyOn,kind,amount,procedure,defer,returnOn};
+}
+function reminderDate(mode,due,date) {
+  if (mode==='日付') return !due || date<due ? date : '';
+  if (!due || !mode) return '';
+  return new Date(Date.parse(due+'T00:00:00Z')-Number(mode)*86400000).toISOString().slice(0,10);
+}
+function taskSchedule(form,field,state,due,label,initial,stored) {
+  const mode = field(label,'select');
+  mode.setAttribute('aria-label',label);
+  for (const [value,text] of [['',label==='通知日'?'なし（オフ）':'指定なし'],['1','1日前'],['3','3日前'],['7','1週間前'],['14','2週間前'],['日付','日付を直接指定']])
+    mode.add(new Option(text,value));
+  mode.value = initial || '';
+  const date = field(label+'（日本時間）','input');
+  date.type = 'date';
+  date.max = due.max;
+  date.value = stored || '';
+  const hint = element('small');
+  hint.setAttribute('aria-live','polite');
+  form.append(hint);
+  function read() {
+    const value = state.value==='完了' ? '' : mode.value;
+    return [value,reminderDate(value,due.value,date.value)];
+  }
+  function update() {
+    const [value,when] = read();
+    for (const option of mode.options) if (+option.value) option.disabled = !due.value;
+    mode.parentElement.hidden = state.value==='完了';
+    date.parentElement.hidden = date.disabled = value!=='日付';
+    date.required = !date.disabled;
+    hint.hidden = !value;
+    const missing = !due.value && +value>0;
+    hint.textContent = missing ? '日付を直接指定するか、指定なしを選んでください' :
+      !when ? '期限より前の日を選んでください' :
+      label+' '+when+' JST'+(when<=jstDay() ? '（到来済み）' : '');
+    mode.setCustomValidity(missing ? hint.textContent : '');
+    date.setCustomValidity(!date.disabled && date.value && !when ? hint.textContent : '');
+  }
+  return {read,update,mode};
+}
+function reminderFields(form,field,row,state,due) {
+  const kind = field('種類','select');
+  kind.add(new Option('通常のタスク',''));
+  for (const value of ['サブスク更新','サブスク解約']) kind.add(new Option(value,value));
+  kind.value = row?.kind || '';
+  const amount = field('金額（円・任意）','input',12);
+  amount.inputMode = 'numeric';
+  amount.value = row?.amount || '';
+  const link = field('公式手続きURL（HTTPS・任意）','input',2048);
+  link.type = 'url';
+  link.value = row?.procedure || '';
+  const notify = taskSchedule(form,field,state,due,'通知日',row?.reminder,row?.notifyOn);
+  const later = taskSchedule(form,field,state,due,'一覧に戻す日',row?.defer,row?.returnOn);
+  function update() {
+    amount.parentElement.hidden = link.parentElement.hidden = !kind.value;
+    link.disabled = amount.disabled = !kind.value;
+    due.required = !!kind.value && state.value!=='完了';
+    notify.update();
+    later.update();
+    amount.setCustomValidity(amount.value && !/^(0|[1-9]\d{0,11})$/.test(amount.value) ? '整数の円額を入力してください' : '');
+    link.setCustomValidity(link.value && !externalLink({url:link.value,label:'確認'}) ? 'HTTPSのURLを入力してください' : '');
+  }
+  due.addEventListener('input',update);
+  form.addEventListener('input',update);
+  form.addEventListener('change',update);
+  update();
+  return ()=>{
+    const [reminder,notifyOn] = notify.read();
+    const [defer,returnOn] = later.read();
+    return {reminder,notifyOn,defer,returnOn,kind:kind.value,
+      amount:kind.value ? amount.value : '',procedure:kind.value ? link.value.trim() : ''};
+  };
 }
 
 function personalView(data, redraw) {
@@ -1107,7 +1194,7 @@ function personalView(data, redraw) {
     button.onclick = click;
     return button;
   }
-  async function save(row,title,state,memo,due=row?.due || '',checkOn=row?.checkOn || '') {
+  async function save(row,title,state,memo,due=row?.due || '',checkOn=row?.checkOn || '',options=taskOptions(row)) {
     if (busy || readOnly || current !== generation) return;
     busy = true;
     const status = personal.open ? notice : taskStatus;
@@ -1119,7 +1206,8 @@ function personalView(data, redraw) {
     status.textContent = '保存中…';
     const token = session;
     const active = ()=>current === generation && token === session;
-    const sent = {id:row?.id || '',version:row?.version,title,state,memo,
+    if (state==='完了') options = {...options,reminder:'',notifyOn:'',defer:'',returnOn:''};
+    const sent = {...(data.personalOptions ? {options} : {}),id:row?.id || '',version:row?.version,title,state,memo,
       ...(sheetSync ? {due} : {}),...(data.personalCheck ? {checkOn} : {})};
     function block(message) {
       readOnly = true;
@@ -1166,6 +1254,7 @@ function personalView(data, redraw) {
       busy = false;
       if (active()) {
         disable(readOnly);
+        if (!readOnly && personal.open) personal.querySelector('form')?.dispatchEvent(new Event('change'));
         if (readOnly) {
           const cancel = personal.querySelector('button[type="button"]:not(.clear-due)');
           if (cancel) cancel.disabled = false;
@@ -1173,7 +1262,7 @@ function personalView(data, redraw) {
       }
     }
   }
-  function edit(row) {
+  function edit(row,laterOnly=false) {
     const form = element('form');
     function field(label,tag,max) {
       const wrap = element('label',label), control = element(tag);
@@ -1181,6 +1270,31 @@ function personalView(data, redraw) {
       wrap.append(control);
       form.append(wrap);
       return control;
+    }
+    if (laterOnly) {
+      form.append(element('small',row.title+(row.due ? '・期限 '+row.due : '')));
+      const later = taskSchedule(form,field,{value:row.state},{value:row.due,max:'9999-12-31'},
+        '一覧に戻す日',row.defer,row.returnOn);
+      form.oninput = form.onchange = later.update;
+      later.update();
+      const actions = element('div'), submit = element('button','確定');
+      actions.className = 'own-actions';
+      submit.className = 'primary';
+      actions.append(action('キャンセル',()=>personal.close()),submit);
+      form.append(element('small','通知日の設定は変わりません。'),actions);
+      form.onsubmit = event=>{
+        event.preventDefault();
+        const [defer,returnOn] = later.read();
+        if (defer===(row.defer || '') && returnOn===(row.returnOn || '')) return personal.close();
+        void save(row,row.title,row.state,row.memo,row.due,row.checkOn,{...taskOptions(row),defer,returnOn});
+      };
+      const heading = element('h2','あとで確認');
+      heading.id = 'editTitle';
+      notice.textContent = '';
+      personal.replaceChildren(heading,notice,form);
+      personal.showModal();
+      later.mode.focus();
+      return;
     }
     const title = field('タイトル','input',100);
     title.required = true;
@@ -1194,11 +1308,11 @@ function personalView(data, redraw) {
     due.type = 'date';
     due.max = '9999-12-31';
     due.value = row?.due || '';
-    const clearDue = action('期限をクリア',()=>{ due.value = ''; due.focus(); });
+    const clearDue = action('期限をクリア',()=>{ due.value = ''; due.dispatchEvent(new Event('input')); due.focus(); });
     clearDue.className = 'clear-due';
     if (sheetSync) form.append(clearDue);
     else due.parentElement.remove();
-    let check;
+    let check, readOptions;
     if (data.personalCheck) {
       check = field('次に確認する日（任意・日本時間）','input');
       check.type = 'date';
@@ -1209,6 +1323,7 @@ function personalView(data, redraw) {
       form.append(clearCheck);
       state.onchange = ()=>{ check.parentElement.hidden = clearCheck.hidden = state.value !== '返信待ち'; };
       state.onchange();
+      if (data.personalOptions) readOptions = reminderFields(form,field,row,state,due);
     }
     const memo = field('メモ（任意）','textarea',500);
     memo.value = row?.memo || '';
@@ -1217,12 +1332,14 @@ function personalView(data, redraw) {
     actions.className = 'own-actions';
     actions.append(action('キャンセル',()=>personal.close()),submit);
     if (row) form.append(element('small','ID '+row.id));
-    if (sheetSync && (!row || row.localOnly)) form.append(element('small','管理シートに同じIDの行ができるまで、ダッシュボード内だけで共有します。'));
+    if (sheetSync && (!row || row.localOnly)) form.append(element('small',
+      '管理シートに同じIDの行ができるまで、ダッシュボード内だけで共有します。'+
+      (data.personalOptions ? 'シート連携前は22時の通知対象外です。' : '')));
     if (row?.pending) form.append(element('small','以前の画面での編集内容です。保存すると管理シートに反映します。'));
     form.append(actions);
     form.onsubmit = e=>{
       e.preventDefault();
-      if (title.value.trim()) void save(row,title.value,state.value,memo.value,due.value,check?.value);
+      if (title.value.trim()) void save(row,title.value,state.value,memo.value,due.value,check?.value,readOptions?.());
       else title.focus();
     };
     const titleLabel = element('h2',row?'タスクを編集':'タスクを追加');
@@ -1238,13 +1355,14 @@ function personalView(data, redraw) {
     const line = element('div'), badge = element('span',row.state);
     item.className = 'manual';
     item.manualId = row.id;
+    if (!finished && row.returnOn) item.deferred = row;
     line.className = 'statusline';
     badge.className = 'state';
     badge.dataset.tone = finished ? 'done' : row.state === '要対応' ? 'warn' : 'good';
     line.append(element('h3',row.title),badge,icon('chev'));
     summary.append(line);
     if (row.due && !finished) {
-      const due = element('div','期限 '+row.due);
+      const due = element('div',(row.kind ? row.kind+'・' : '')+'期限 '+row.due);
       due.className = 'next';
       summary.append(due);
     }
@@ -1254,12 +1372,30 @@ function personalView(data, redraw) {
     const toggle = action(finished?'戻す':'完了',()=>save(row,row.title,finished?row.previous:'完了',row.memo));
     toggle.className = 'primary';
     const change = action('編集',()=>edit(row));
+    if (data.personalOptions && !finished) change.textContent = '編集・通知';
     change.disabled = toggle.disabled = busy || readOnly;
+    if (data.personalOptions && !finished) {
+      const later = action('あとで確認',()=>edit(row,true));
+      later.disabled = busy || readOnly;
+      actions.append(later);
+    }
     actions.append(change,toggle);
     if (row.localOnly || row.pending) info.append(element('div',row.localOnly ?
       'ダッシュボード内のみ' : '未同期の編集あり・編集画面で確認して保存'));
     if (row.due && finished) info.append(element('div','期限 '+row.due));
     if (row.checkOn && row.state === '返信待ち') info.append(element('div','次に確認する日 '+row.checkOn));
+    if (row.notifyOn && !finished) info.append(element('div','通知日 '+row.notifyOn));
+    if (row.returnOn && !finished) info.append(element('div','一覧に戻す日 '+row.returnOn));
+    if (row.kind) {
+      info.append(element('div',row.kind+(row.amount ? '・'+Number(row.amount).toLocaleString('ja-JP')+'円' : '')));
+      const link = externalLink({url:row.procedure,label:'公式手続き'});
+      if (link) {
+        const links = element('div');
+        links.className = 'related';
+        links.append(link);
+        info.append(links);
+      }
+    }
     if (row.progressAt) info.append(element('div','最終進捗 '+row.progressAt+' JST'));
     info.append(element('p',row.memo || 'メモなし'),actions);
     details.append(summary,info);
@@ -1303,13 +1439,17 @@ function displaySnapshot(input) {
   return data;
 }
 
-function todayView(rows) {
+function deferredUntil(row,today) {
+  return row?.returnOn > today && (!row.due || row.returnOn < row.due);
+}
+function todayView(rows,list) {
   let rendered;
   return now=>{
     const day = 86400000, jst = now + 9*3600000;
     const midnight = now + day - jst%day;
     const today = new Date(jst).toISOString().slice(0,10);
     if (rendered === today) return midnight;
+    if (rendered && list.later) arrangePins(list);
     rendered = today;
     const horizon = new Date(jst+3*day).toISOString().slice(0,10);
     const entries = [];
@@ -1331,8 +1471,10 @@ function todayView(rows) {
       button.append(element('span',row.title),element('b',label),icon('chev'));
       button.onclick = ()=>{
         if (filter !== 'all') filters.querySelector('[data-key="all"]').click();
-        const target = [...document.querySelectorAll('#tasks > ul .manual')].find(el=>el.manualId === row.id);
+        const target = [...document.querySelectorAll('#tasks > ul .manual,.later .manual')].find(el=>el.manualId === row.id);
         if (!target) return;
+        const later = target.closest('.later');
+        if (later) later.open = true;
         revealTarget(target.querySelector('details'));
         target.querySelector('summary').focus({preventScroll:true});
         requestAnimationFrame(()=>target.scrollIntoView({block:'center'}));
@@ -1374,7 +1516,6 @@ function showDashboard(input) {
   const manualCard = personalView(data,renderGroups);
   function renderGroups() {
     const manual = (data.personal || []).filter(row=>row.state !== '完了');
-    updateToday = todayView(data.manualStale ? [] : manual);
     const matching = key=>manual.filter(row=>key === 'all' || (key === 'review' && row.state === '要対応') ||
       (key === 'waiting' && row.state === '返信待ち'));
     const done = (data.personal || []).filter(row=>row.state === '完了');
@@ -1393,7 +1534,14 @@ function showDashboard(input) {
       filterSelect.value = key;
       for (const button of filters.children) button.setAttribute('aria-pressed', String(button.dataset.key === key));
       const list = element('ul');
+      updateToday = todayView(data.manualStale ? [] : manual,list);
       const own = matching(key);
+      if (key==='all' && own.some(row=>row.returnOn)) {
+        const section = element('details'), toggle = element('summary'), grid = element('ul');
+        section.className = 'later';
+        section.append(toggle,grid);
+        list.later = {section,toggle,grid};
+      }
       for (const row of own) {
         const item = manualCard(row);
         addPin(list,item,row);
@@ -1431,8 +1579,9 @@ function showDashboard(input) {
       empty.className = 'empty';
       const container = document.getElementById('tasks');
       cardSizes?.disconnect();
-      container.replaceChildren(list.children.length || list.fold || spending ? list : empty);
+      container.replaceChildren(list.children.length || list.later || list.fold || spending ? list : empty);
       if (spending) container.prepend(spending);
+      if (list.later) container.append(list.later.section);
       if (list.fold) container.append(list.fold.section);
       if (key === 'all' && data.memos?.length) {
         const section = element('section');

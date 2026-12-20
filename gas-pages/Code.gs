@@ -188,6 +188,7 @@ function dashboardWithPins_(config) {
     data.personal = personalRows_(config,new Map(),report);
     data.personalSkipped = report.skipped;
     data.personalCheck = report.hasCheck;
+    data.personalOptions = report.options;
     data.personalFetchedAt = new Date().toISOString();
     data.personalSync = true;
     data.personalTitleEdit = true;
@@ -347,13 +348,34 @@ function validDue_(value) {
     (/^\d{4}-\d{2}-\d{2}$/.test(value) && !!taskTime_(value+' 00:00')));
 }
 
-function personalRows_(config, locations = new Map(), report) {
+function taskDate_(mode='',date='',due,state) {
+  if (!['','1','3','7','14','日付'].includes(mode) || !validDue_(date)) throw new Error('Invalid date');
+  if (!mode || state==='完了') return ['',''];
+  if (mode==='日付') return date && (!due || date<due) ? [mode,date] : ['',''];
+  if (!due) return ['',''];
+  return [mode,new Date(Date.parse(due+'T00:00:00Z')-Number(mode)*86400000).toISOString().slice(0,10)];
+}
+
+function taskOptions_(source,due,state) {
+  const {kind='',amount='',procedure=''} = source;
+  if (![kind,amount,procedure].every(v=>typeof v==='string') ||
+      !['','サブスク更新','サブスク解約'].includes(kind) ||
+      (!kind && (amount || procedure)) || (amount && !/^(0|[1-9]\d{0,11})$/.test(amount)) ||
+      (procedure && !safeReference_(procedure))) throw new Error('Invalid options');
+  const [reminder,notifyOn] = taskDate_(source.reminder,source.notifyOn,due,state);
+  const [defer,returnOn] = taskDate_(source.defer,source.returnOn,due,state);
+  return {reminder,notifyOn,kind,amount,procedure,defer,returnOn};
+}
+
+function personalRows_(config, locations = new Map(), report, schema) {
   const [header,...rows] = Sheets.Spreadsheets.Values.get(config.sheet.sheetId,
-    "'自分のタスク'!A1:I",{valueRenderOption:'FORMATTED_VALUE'}).values;
+    "'自分のタスク'!A1:P",{valueRenderOption:'FORMATTED_VALUE'}).values;
   const hasCheck = header[8] === '次に確認する日';
+  const options = hasCheck && header.slice(9,16).join('|') === '通知指定|通知日|種類|金額（円）|手続きURL|再表示指定|再表示日';
   if (header.slice(0,8).join('|') !== 'タスクID|タイトル|状態|メモ|版|完了前の状態|期限|最終進捗')
     throw new Error('Header');
-  if (report) Object.assign(report,{hasCheck,skipped:0});
+  if (schema) schema.options = options;
+  if (report) Object.assign(report,{hasCheck,options,skipped:0});
   const entries = new Map(), ids = new Set(), duplicates = new Set();
   for (const [id] of rows) {
     if (ids.has(id)) duplicates.add(id);
@@ -367,7 +389,7 @@ function personalRows_(config, locations = new Map(), report) {
     }
   }
   for (const [index,row] of rows.entries()) {
-    if (!row.slice(0,hasCheck ? 9 : 8).some(Boolean)) continue;
+    if (!row.slice(0,options ? 16 : hasCheck ? 9 : 8).some(Boolean)) continue;
     accept(()=>{
       const [id,title,state,memo='',revision,previous,due='',progressAt=''] = row;
       const checkOn = hasCheck ? row[8] ?? '' : '';
@@ -375,8 +397,10 @@ function personalRows_(config, locations = new Map(), report) {
           !/^[1-9][0-9]{0,8}$/.test(revision) || !validDue_(due) || !validDue_(checkOn) ||
           (!validDue_(progressAt) && (!/^\d{4}-\d\d-\d\d \d\d:\d\d$/.test(progressAt) || !taskTime_(progressAt))))
         throw new Error('Invalid row');
-      entries.set(id,{id,revision,...personalFields_(title,state,memo,previous),due,progressAt,checkOn});
-      locations.set(id,{number:index+2,row,hasCheck});
+      const [reminder,notifyOn,kind,amount,procedure,defer,returnOn] = row.slice(9);
+      const extra = options ? taskOptions_({reminder,notifyOn,kind,amount,procedure,defer,returnOn},due,state) : {};
+      entries.set(id,{...extra,id,revision,...personalFields_(title,state,memo,previous),due,progressAt,checkOn});
+      locations.set(id,{number:index+2,row,hasCheck,options});
     });
   }
   const props = config.props.getProperties();
@@ -401,12 +425,13 @@ function personalRows_(config, locations = new Map(), report) {
 
 function savePersonal_(config,input) {
   const locations = new Map();
-  const rows = personalRows_(config,locations);
+  const schema = {};
+  const rows = personalRows_(config,locations,undefined,schema);
   const prior = rows.find(row=>row.id === input.id);
   const stale = {ok:false,code:'STALE'};
   if (input.id !== '' && (!prior || prior.version !== input.version)) return stale;
   if (!validDue_(input.due) || Object.keys(input).some(k=>!['action','nonce','origin','token',
-      'id','version','title','state','memo','due','checkOn'].includes(k))) return {ok:false,code:'INVALID'};
+      'id','version','title','state','memo','due','checkOn','options'].includes(k))) return {ok:false,code:'INVALID'};
   const id = prior?.id || 'web-' + Utilities.getUuid();
   const previous = prior?.state === '完了' ? prior.previous : prior?.state;
   const fields = personalFields_(input.title,input.state,input.memo,previous);
@@ -420,6 +445,17 @@ function savePersonal_(config,input) {
   if (location?.hasCheck || !location) {
     task.checkOn = fields.state === '返信待ち' ? input.checkOn ?? prior?.checkOn ?? '' :
       fields.state === '完了' && fields.previous === '返信待ち' ? prior?.checkOn || '' : '';
+  }
+  if (input.options !== undefined && (!schema.options || !input.options ||
+      Object.keys(input.options).sort().join() !== 'amount,defer,kind,notifyOn,procedure,reminder,returnOn')) return {ok:false,code:'INVALID'};
+  if (schema.options || prior?.kind || prior?.reminder || prior?.defer) {
+    try {
+      Object.assign(task,taskOptions_(input.options ?? prior ?? {},task.due,task.state));
+    } catch (_) { return {ok:false,code:'INVALID'}; }
+    const requested = input.options ?? prior;
+    if (requested && task.state!=='完了' &&
+        ((requested.reminder || '')!==task.reminder || (requested.defer || '')!==task.defer || (task.kind && !task.due)))
+      return {ok:false,code:'INVALID'};
   }
   if (!location) {
     if (!prior && rows.length >= 200) return {ok:false,code:'LIMIT'};
@@ -437,10 +473,11 @@ function savePersonal_(config,input) {
   if (prior.pending && prior.title !== row[1].trim()) return {ok:false,code:'TITLE_CONFLICT'};
   const version = String(Number(task.revision)+1);
   const next = [id,row[1],task.state,task.memo,version,task.state==='完了'?task.previous:'',task.due,progressAt];
-  const end = location.hasCheck ? ':I' : ':H';
+  const end = location.options ? ':P' : location.hasCheck ? ':I' : ':H';
   if (location.hasCheck) next.push(task.checkOn);
+  if (location.options) next.push(task.reminder,task.notifyOn,task.kind,task.amount,task.procedure,task.defer,task.returnOn);
   // A title-only save must preserve raw cells, including whitespace and date-only progress.
-  const titleOnly = rename && !progressed && task.due === prior.due &&
+  const titleOnly = rename && next.slice(9).every((v,i)=>v===(row[i+9] ?? '')) && !progressed && task.due === prior.due &&
     (input.checkOn === undefined || input.checkOn === prior.checkOn);
   if (rename) next[1] = task.title;
   if (titleOnly) {

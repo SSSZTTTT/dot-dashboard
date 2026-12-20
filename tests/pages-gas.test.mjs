@@ -79,19 +79,19 @@ test('Pages GAS authorizes one-time Google codes and expires, renews, and revoke
     }},
     Sheets: {Spreadsheets: {Values: {get(id,range) {
       assert.equal(id,'synthetic-id');
-      if (range==="'自分のタスク'!A2:"+(manual[0].length===9?"I":"H")+"2") {
+      if (range==="'自分のタスク'!A2:"+(manual[0].length===16?"P":manual[0].length===9?"I":"H")+"2") {
         assert.ok(locked);
         if (conflict) manual[1][3] = '競合';
         return {values:[manual[1].slice()]};
       }
-      assert.equal(range,"'自分のタスク'!A1:I");
+      assert.equal(range,"'自分のタスク'!A1:P");
       return {values:manual.map(row=>row.slice())};
     }, update(body,id,range,options) {
       assert.ok(locked);
       assert.equal(id,'synthetic-id');
       const rename = range === "'自分のタスク'!B2:E2";
       if (rename) assert.deepEqual(Array.from(body.values[0].slice(1,3)),[null,null]);
-      else assert.equal(range,"'自分のタスク'!C2:"+(manual[0].length===9?"I":"H")+"2");
+      else assert.equal(range,"'自分のタスク'!C2:"+(manual[0].length===16?"P":manual[0].length===9?"I":"H")+"2");
       assert.equal(options.valueInputOption,'RAW');
       assert.equal(body.values[0].length,rename ? 4 : manual[0].length-2);
       writes++;
@@ -304,6 +304,32 @@ test('Pages GAS authorizes one-time Google codes and expires, renews, and revoke
   const refreshed = result(post(resume)).data;
   assert.equal(refreshed.personalTitleEdit,true);
   assert.deepEqual(refreshed.personal[0],renamed);
+  manual[0].push('通知指定','通知日','種類','金額（円）','手続きURL','再表示指定','再表示日');
+  const extended=result(post(resume)).data;
+  assert.equal(extended.personalOptions,true);
+  assert.equal(extended.personal[0].reminder,'');
+  assert.equal(extended.personal[0].notifyOn,'');
+  const options={defer:'1',returnOn:'',reminder:'3',notifyOn:'',kind:'サブスク更新',amount:'0',procedure:'https://example.org/account'};
+  const paused=edit(extended.personal[0],{due:'2032-03-03',checkOn:'',options}).personal[0];
+  assert.equal(paused.notifyOn,'2032-02-29');
+  assert.equal(paused.returnOn,'2032-03-02');
+  assert.equal(edit(paused,{due:'',options}).code,'INVALID');
+  assert.equal(edit(paused,{options:{...options,defer:'日付',returnOn:paused.due}}).code,'INVALID');
+  assert.equal(paused.progressAt,renamed.progressAt);
+  assert.equal(edit(extended.personal[0],{options}).code,'STALE');
+  assert.equal(edit(paused,{options:{...options,procedure:'javascript:bad'}}).code,'INVALID');
+  const shifted=edit(paused,{due:'2032-03-04'}).personal[0];
+  assert.equal(shifted.notifyOn,'2032-03-01');
+  assert.equal(shifted.amount,'0');
+  const fixed=edit(shifted,{options:{...options,reminder:'日付',notifyOn:'2032-03-02'}}).personal[0];
+  assert.equal(edit(fixed,{due:'2032-03-02'}).code,'INVALID');
+  const moved=edit(fixed,{due:'2032-03-02',options:{...options,reminder:''}}).personal[0];
+  assert.equal(moved.notifyOn,'');
+  assert.equal(moved.returnOn,'2032-03-01');
+  const complete=edit(moved,{state:'完了'}).personal[0];
+  assert.equal(complete.returnOn,'');
+  assert.equal(complete.notifyOn,'');
+  assert.equal(complete.kind,'サブスク更新');
   now += idleTime - 1;
   const exchangeCount = exchanges;
   assert.equal(result(post(resume)).data.tasks[0].title, '架空 <script>');
@@ -314,8 +340,8 @@ test('Pages GAS authorizes one-time Google codes and expires, renews, and revoke
   assert.equal(sessions()[0].expiresAt, now + idleTime);
   now += idleTime;
   assert.equal(result(post(resume)).code, 'AUTH_REQUIRED');
-  assert.equal(reads, 9);
-  assert.equal(shoppingReads.length,9);
+  assert.equal(reads, 10);
+  assert.equal(shoppingReads.length,10);
 
   const signIn = () => {
     exchanged = false;
@@ -441,7 +467,7 @@ test('Only valid owner sessions can read and save an ordered set under the gener
       waitLock(){assert.ok(!locked);locked=true;},releaseLock(){locked=false;}
     })},
     Sheets:{Spreadsheets:{Values:{get(id,range) {
-      assert.equal(range,"'自分のタスク'!A1:I");
+      assert.equal(range,"'自分のタスク'!A1:P");
       return {values:[['タスクID','タイトル','状態','メモ','版','完了前の状態','期限','最終進捗'],manual]};
     },batchGet(id,opts) {
       reads++;
@@ -923,7 +949,7 @@ test('Personal tasks accept day-only progress without hiding other rows or inven
       computeHmacSha256Signature:(message,key)=>[...createHmac('sha256',key).update(message).digest()],
       computeDigest:(_,data)=>[...createHash('sha256').update(data).digest()]},
     Sheets:{Spreadsheets:{Values:{get(id,range) {
-      assert.equal(range,"'自分のタスク'!A1:I");
+      assert.equal(range,"'自分のタスク'!A1:P");
       return {values:rows};
     }}}}
   });
@@ -955,4 +981,29 @@ test('Personal tasks accept day-only progress without hiding other rows or inven
   ctx.readDashboard_=()=>{throw Error('offline')};
   assert.equal(ctx.dashboardWithPins_(config).tasks,null);
   assert.equal(read().length,1);
+});
+
+
+// Contract for the existing digest consumer. No scheduling or delivery here.
+test('22 JST digest selects explicit same-day reminders once, independent of deferral', () => {
+  const today='2032-02-29';
+  const sent=new Set();
+  function candidates(rows) {
+    const batch=new Map();
+    for (const row of rows) {
+      const key=row.id+'|'+today;
+      if (['要対応','返信待ち'].includes(row.state) && row.notifyOn===today &&
+          ['1','3','7','14','日付'].includes(row.reminder) && !sent.has(key)) batch.set(key,row.id);
+    }
+    return batch;
+  }
+  const active={id:'demo',state:'要対応',due:'2032-03-03',reminder:'3',notifyOn:today};
+  const deferred={...active,id:'waiting',state:'返信待ち',returnOn:'2032-03-02'};
+  const rows=[active,active,deferred,{...active,id:'off',reminder:''},
+    {...active,id:'done',state:'完了'},{...active,id:'old',notifyOn:'2032-02-28'},
+    {...active,id:'later',notifyOn:'2032-03-01'},{id:'plain',due:today,state:'要対応'}];
+  const first=candidates(rows);
+  assert.deepEqual([...first.values()],['demo','waiting']);
+  for (const key of first.keys()) sent.add(key);
+  assert.equal(candidates(rows).size,0);
 });

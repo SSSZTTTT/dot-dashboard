@@ -1323,7 +1323,7 @@ def check_lost_save(browser,address,source):
     ctx.close()
 
 
-def check_personal(browser,address,source):
+def check_personal(browser,address,source,extended=False):
     override = {}
     rows = []
     key,first,second = 'a'*64,'b'*64,'c'*64
@@ -1353,6 +1353,7 @@ def check_personal(browser,address,source):
             old = rows[0] if rows else {}
             rows[:] = [dict(id='sample',key=key,localOnly=old.get('localOnly',True),version='v',state=req['state'],previous=old.get('state','要対応'),
                            title=req['title'],memo=req['memo'],due=req['due'],checkOn=req.get('checkOn',''))]
+            if extended: rows[0].update(req['options'])
             result = {'ok':True,'personal':rows}
         reply = {'type':'DOT_DASHBOARD_REPLY','nonce':req['nonce'],'result':result}
         route.fulfill(content_type='text/html',body='<script>top.postMessage('+json.dumps(reply)+
@@ -1372,6 +1373,118 @@ def check_personal(browser,address,source):
         page.goto(address)
         page.locator('#managePins').wait_for(timeout=6000)
         return page
+    if extended:
+        override.update(personalOptions=True,personalCheck=True,personalTitleEdit=True)
+        rows.append(dict(id='sample',key=key,version='v',title='架空の契約',memo='',state='要対応',due='2032-03-03',localOnly=False))
+        pins['keys'].append(key)
+        a,b=device(320,[]),device(1280,[])
+        for page in (a,b):
+            page.set_default_timeout(6000)
+            page.evaluate("Date.now=()=>Date.parse('2032-02-28T14:59:00Z');expireBars()")
+        dialog=a.locator('#personal')
+        def edit():
+            fold=a.locator('.later')
+            if fold.is_visible() and not fold.evaluate('el=>el.open'): fold.locator('summary').first.click()
+            task=a.locator('.manual')
+            if not task.locator('details').first.evaluate('el=>el.open'): task.locator('summary').click()
+            task.get_by_text('編集・通知',exact=True).click()
+        def save():
+            dialog.get_by_role('button',name='保存').click()
+            dialog.wait_for(state='hidden')
+        edit()
+        mode=dialog.get_by_label('通知日',exact=True)
+        later=dialog.get_by_label('一覧に戻す日',exact=True)
+        due=dialog.locator('input[type=date]').first
+        assert mode.input_value()==later.input_value()==''
+        mode.select_option('3')
+        assert '2032-02-29' in dialog.inner_text()
+        dialog.get_by_label('種類').select_option('サブスク更新')
+        dialog.get_by_label('金額').fill('0')
+        dialog.get_by_label('公式手続き').fill('https://example.org/help')
+        assert dialog.evaluate('el=>el.scrollWidth<=el.clientWidth')
+        save()
+        assert a.locator('#tasks > ul .manual').count()==1 and not rows[0]['returnOn']
+        a.locator('.manual summary').click()
+        quick=a.locator('.manual').get_by_text('あとで確認',exact=True)
+        quick.click()
+        assert mode.count()==0
+        later.select_option('1')
+        dialog.get_by_text('キャンセル').click()
+        assert not rows[0]['returnOn']
+        quick.click()
+        later.select_option('1')
+        dialog.get_by_text('確定',exact=True).click()
+        dialog.wait_for(state='hidden')
+        assert rows[0]['notifyOn']=='2032-02-29' and rows[0]['returnOn']=='2032-03-02'
+        assert a.locator('.later .manual').count()==1 and not a.locator('#today button').count()
+        b.locator('#refresh').click()
+        b.locator('.later').wait_for()
+        b.evaluate("Date.now=()=>Date.parse('2032-02-28T15:00:00Z');expireBars()")
+        assert b.locator('.later .manual').count()==1 and b.locator('#today button').count()==1
+        b.locator('#today button').click()
+        b.locator('.manual .own-actions').wait_for()
+        assert '0円' in b.locator('.manual').inner_text()
+        assert b.locator('.manual a').get_attribute('rel')=='noopener noreferrer'
+        edit()
+        due.fill('2032-03-04')
+        assert '2032-03-01' in dialog.inner_text()
+        dialog.get_by_text('期限をクリア').click()
+        assert not mode.evaluate('el=>el.checkValidity()')
+        mode.select_option('日付')
+        date=dialog.get_by_label('通知日（日本時間）')
+        date.fill('2032-03-01')
+        due.fill('2032-03-01')
+        assert not date.evaluate('el=>el.checkValidity()')
+        dialog.get_by_text('キャンセル').click()
+        assert rows[0]['due']=='2032-03-03' and rows[0]['reminder']=='3'
+        edit()
+        mode.select_option('')
+        later.select_option('日付')
+        dialog.get_by_label('種類').select_option('')
+        dialog.get_by_text('期限をクリア').click()
+        dialog.get_by_label('一覧に戻す日（日本時間）').fill('2032-02-29')
+        save()
+        assert not rows[0]['notifyOn'] and rows[0]['returnOn']=='2032-02-29' and not rows[0]['due']
+        assert a.locator('.later .manual').count()==1
+        a.evaluate("Date.now=()=>Date.parse('2032-02-28T15:00:00Z');expireBars()")
+        a.locator('#tasks > ul .manual').wait_for()
+        assert a.locator('#tasks > ul .manual .pin').get_attribute('aria-pressed')=='true'
+        edit()
+        later.select_option('')
+        save()
+        assert not rows[0]['returnOn'] and not rows[0]['notifyOn'] and not a.locator('#today button').count()
+        assert a.evaluate('''() => {
+            const before={id:'test',key:'test',version:'v1',revision:'1',progressAt:'',state:'要対応',memo:''};
+            const sent={title:'Sample',state:'要対応',memo:'',due:'',options:{...taskOptions(),defer:'日付',returnOn:'2032-04-01'}};
+            const after={...before,...sent,...sent.options,version:'v2',revision:'2'};
+            const fresh={personalSync:true,personalSkipped:0,personal:[after]};
+            const result=personalSaveCheck(before,sent,fresh);
+            after.notifyOn='2032-02-01';
+            return [result,personalSaveCheck(before,sent,fresh)];
+        }''')==['confirmed','conflict']
+        for page in (a,b):
+            page.evaluate('''data=>{
+                Date.now=()=>Date.parse('2032-03-31T10:00:00Z');
+                for(const task of data.tasks.slice(0,2)) task.monthly=[
+                    {month:'2032-03',total:900,interim:true},{month:'2032-02',total:800},
+                    {month:'2032-01',total:500,estimated:true},{month:'2031-12'}];
+                data.tasks[0].billingCheckedAt='2032-03-31';
+                showDashboard(data);
+            }''',fixture)
+            assert page.locator('#spending details').count()==2
+            for card in page.locator('#spending details').all():
+                card.locator('summary').click()
+                comparison=card.locator('.comparison')
+                assert '比較不可' in comparison.inner_text() and '1〜29日' in comparison.inner_text()
+                prev=card.get_by_role('button',name='前月',exact=True)
+                prev.click()
+                assert '+300円' in comparison.inner_text() and '概算を含む' in comparison.inner_text()
+                prev.click()
+                assert '比較不可' in comparison.inner_text()
+                assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
+            page.context.close()
+        print('PASS',browser.browser_type.name,'reminders, subscriptions, month comparison and sync')
+        return
     a,b = device(320,[]),device(1280,[])
     b.evaluate('''data => {
         data.personal=[{id:'old',title:'互換確認',state:'返信待ち',memo:''}];
@@ -1590,6 +1703,7 @@ with sync_playwright() as playwright:
     html = (pages / 'index.html').read_text(encoding='utf8')
     if os.getenv('DOT_TEST_WEBKIT') == '1':
         webkit = playwright.webkit.launch()
+        check_personal(webkit,origin+'/',html,True)
         check_tablet_reload(webkit,origin+'/',html)
         check_read_sync(webkit,origin+'/',html)
         tablet = webkit.new_page(viewport={'width':820,'height':1180},is_mobile=True,has_touch=True)
@@ -1600,6 +1714,7 @@ with sync_playwright() as playwright:
         check_related(tablet)
         webkit.close()
         print('PASS WebKit tablet highlights and spending')
+    check_personal(browser,origin+'/',html,True)
     check_viewport_panel(browser,origin+'/',html)
     check_viewport(browser,origin+'/',html)
     check_tablet_reload(browser,origin+'/',html)

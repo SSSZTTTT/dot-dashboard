@@ -124,11 +124,11 @@ details[open]>summary .chev{transform:rotate(180deg)}
   :is(#tasks,.recent-layout) details[data-closing]>summary .chev{transform:rotate(0)}
   :is(#tasks,.recent-layout) details>summary .chev{transition:transform calc(var(--fold-ms) * 1ms) ease-in-out}
 }
-:is(.completed,.routine){margin-top:16px;background:transparent;padding:0 8px}
-:is(.completed,.routine)>summary{display:flex;align-items:center;justify-content:space-between;color:var(--sub);font-size:13px;font-weight:600;margin:0 -8px}
-:is(.completed,.routine)>ul{--bottom:8px;padding-bottom:var(--bottom)}
+:is(.completed,.routine,.later){margin-top:16px;background:transparent;padding:0 8px}
+:is(.completed,.routine,.later)>summary{display:flex;align-items:center;justify-content:space-between;color:var(--sub);font-size:13px;font-weight:600;margin:0 -8px}
+:is(.completed,.routine,.later)>ul{--bottom:8px;padding-bottom:var(--bottom)}
 /* Two 325px columns and their 10px gutter. Leave single-column cards at natural height. */
-#tasks,:is(.completed,.routine){container-type:inline-size}
+#tasks,:is(.completed,.routine,.later){container-type:inline-size}
 @container (min-width:660px){
   #tasks ul{grid-auto-rows:minmax(92px,auto);align-items:stretch}
   #tasks ul>li{display:grid;grid-template-columns:minmax(0,1fr)}
@@ -176,6 +176,7 @@ progress::-webkit-progress-value{background:var(--accent)}
 .info{border-top:1px solid var(--line);padding:12px 13px;font-size:12px}
 .info p{display:flex;gap:12px;overflow-wrap:anywhere}
 .info p span:first-child{color:var(--sub);flex:none}
+.comparison{white-space:pre-line;font-size:12px;line-height:1.55;color:var(--sub);border-top:1px solid var(--monthly-line);padding-top:6px}
 .monthly{
   --monthly-gap:5px;--monthly-line:#243958;--deduction-text:#b7c6da;
   display:grid;gap:var(--monthly-gap);margin-top:12px;padding:10px 12px;border:1px solid var(--monthly-line);background:#0e1827;border-radius:10px}
@@ -261,10 +262,10 @@ summary>.memo-line b{flex:1 1 86px;min-width:0;white-space:nowrap;overflow:hidde
 .manual .state{margin-left:auto}
 .manual .info p{display:block;white-space:pre-wrap;user-select:text;-webkit-user-select:text;font-size:14px;line-height:1.7;margin-bottom:10px}
 .manual .chev{flex:none}
-.own-actions{display:flex;gap:8px;justify-content:flex-end}
+.own-actions{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end}
 #taskStatus{color:var(--amber);text-align:right}
 #personal small{overflow-wrap:anywhere}
-#personal form{display:grid;gap:10px;margin-bottom:10px}
+#personal form{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;margin-bottom:10px}
 #personal :is(input,select,textarea){width:100%;min-width:0;display:block;background:var(--bg);color:inherit;border:1px solid #364456;border-radius:8px;padding:10px;font:inherit;font-size:16px}
 #personal .clear-due{justify-self:end;color:var(--blue);background:transparent;margin-top:-10px}
 #personal input[type=date]{min-height:44px;appearance:none}
