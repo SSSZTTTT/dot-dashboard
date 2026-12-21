@@ -443,6 +443,32 @@ const foldTiming = {
   duration: Number(getComputedStyle(document.documentElement).getPropertyValue('--fold-ms')),
   fill:'both', easing:'ease-in-out'
 };
+// Follow the measured destination, not the moving second card. Only a
+// completed open gesture gets a final correction for rounding or reflow.
+function followSpending(target, animation, distance) {
+  const start = window.scrollY;
+  let frame, active = true;
+  function step() {
+    if (!target.isConnected) return stop();
+    const progress = animation.effect.getComputedTiming().progress;
+    if (progress !== null) window.scrollTo(window.scrollX,start + distance * progress);
+    frame = requestAnimationFrame(step);
+  }
+  function stop(settle = false) {
+    if (!active) return;
+    active = false;
+    cancelAnimationFrame(frame);
+    for (const name of inputs) window.removeEventListener(name,stop,true);
+    if (settle === true && target.isConnected && target.open) {
+      window.scrollBy(0,target.getBoundingClientRect().top);
+    }
+  }
+  const inputs = ['touchstart','wheel','pointerdown','keydown','click','pagehide'];
+  for (const name of inputs) window.addEventListener(name,stop,{capture:true,passive:true});
+  frame = requestAnimationFrame(step);
+  return stop;
+}
+
 // Measure spending cards only at the endpoints. Move the second card below
 // the first before widening either one, so their rectangles never intersect.
 function toggleSpending(grid, target) {
@@ -486,7 +512,9 @@ function toggleSpending(grid, target) {
   const layout = grid.animate(keyframes(frame=>({
     height:Math.max(...frame.map(r=>r.top+r.height))+'px'
   })),foldTiming);
-  function finish(commit=true) {
+  const stopFollowing = target.hasAttribute('data-closing') ? null :
+    followSpending(target,layout,bounds.top+after[cards.indexOf(target)].top);
+  function finish(commit=true,settle=false) {
     if (grid.endMotion !== finish) return;
     delete grid.endMotion;
     layout.onfinish = layout.oncancel = null;
@@ -497,11 +525,18 @@ function toggleSpending(grid, target) {
     grid.classList.remove('moving');
     grid.style.removeProperty('--detail-width');
     for (const a of [...animations,layout]) a.cancel();
+    stopFollowing?.(settle);
   }
+  finish.width = bounds.width;
   grid.endMotion = finish;
-  layout.onfinish = layout.oncancel = ()=>finish();
+  layout.onfinish = ()=>finish(true,true);
+  layout.oncancel = ()=>finish();
 }
-window.addEventListener('resize',()=>document.querySelector('#spending ul')?.endMotion?.());
+// Scrolling on Safari can resize the toolbar without changing the card width.
+window.addEventListener('resize',()=>{
+  const grid = document.querySelector('#spending ul.moving');
+  if (grid?.endMotion && Math.abs(grid.getBoundingClientRect().width-grid.endMotion.width)>1) grid.endMotion();
+});
 document.addEventListener('click',event=>{
   event.target.closest?.('#spending .info,#spending .pin')?.closest('ul')?.endMotion?.();
 },true);
@@ -523,6 +558,11 @@ document.addEventListener('click', event => {
   if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
     grid?.endMotion?.();
     previous?.cancel();
+    if (grid) {
+      event.preventDefault();
+      details.open = !details.open;
+      if (details.open) window.scrollBy(0,details.getBoundingClientRect().top);
+    }
     return;
   }
   if (grid?.childElementCount === 2 && grid.animate) {
@@ -547,22 +587,24 @@ document.addEventListener('click', event => {
     return;
   }
   const animation = details.animate([{height:start+'px'}, {height:end+'px'}],foldTiming);
+  const stopFollowing = grid && opening ? followSpending(details,animation,details.getBoundingClientRect().top) : null;
   foldAnimations.set(details,animation);
   details.setAttribute('data-folding','');
   details.toggleAttribute('data-closing',!opening);
-  function clearAnimation() {
+  function clearAnimation(settle=false) {
     if (foldAnimations.get(details) !== animation) return;
     foldAnimations.delete(details);
     details.removeAttribute('data-folding');
     details.removeAttribute('data-closing');
     animation.oncancel = animation.onfinish = null;
     animation.cancel();
+    stopFollowing?.(settle);
   }
   animation.oncancel = clearAnimation;
   animation.onfinish = () => {
     if (animation.playState !== 'finished') return;
     if (details.hasAttribute('data-closing')) details.open = false;
-    clearAnimation();
+    clearAnimation(true);
   };
 });
 

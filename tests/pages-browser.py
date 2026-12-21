@@ -1697,9 +1697,13 @@ def check_personal(browser,address,source,extended=False):
         page.context.close()
     print('personal tasks passed')
 
-def check_grouped(browser,html):
-    for width in (320,390,1280):
-        page=browser.new_page(viewport={'width':width,'height':840},is_mobile=width<500,has_touch=width<500)
+def check_grouped(browser,html,baseline=False):
+    sizes=[(320,840,True),(390,844,True),(1280,900,False)]
+    if browser.browser_type.name=='webkit':
+        sizes.extend((w,h,mobile) for w,h in [(744,1133),(1133,744),(820,1180),(1180,820)]
+                     for mobile in (True,False))
+    for width,height,mobile in sizes:
+        page=browser.new_page(viewport={'width':width,'height':height},is_mobile=mobile,has_touch=width!=1280)
         page.set_default_timeout(5000)
         page.route(origin+'/',lambda r:r.fulfill(content_type='text/html',body=html))
         page.route(origin+'/config.js',lambda r:r.fulfill(content_type='application/javascript',body=''))
@@ -1760,8 +1764,84 @@ def check_grouped(browser,html):
         assert names('#tasks')==['返信','受信','要確認']
         choose_filter(page,'all')
         assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
+        assert page.evaluate('innerWidth')==width
+        assert not page.locator('[id^=group-]:visible,.task-heading:visible').count()
+        if not baseline:
+            check_spending_position(page)
         page.context.close()
-        print('PASS grouped cards',browser.browser_type.name,width,gaps)
+        print('PASS groups',browser.browser_type.name,width,height,mobile,gaps[0])
+
+
+def check_spending_position(page):
+    page.evaluate('''data=>{
+        const monthly=[{month:'2032-02',total:300},{month:'2032-01',total:100}];
+        const runs=Array.from({length:60},(_,i)=>({title:'テスト'+i,label:'正常',state:'ok'}));
+        data.tasks=[{title:'集計A',monthly,billingCheckedAt:''},{title:'集計B',monthly},...runs];
+        showDashboard(data);
+        scrollTo(0,0);
+    }''',fixture)
+    cards=page.locator('#spending details')
+    def toggle(index):
+        cards.nth(index).locator('summary').evaluate('s=>s.click()')
+        settle_folds(page)
+    def aligned(index):
+        assert cards.locator('h3').all_text_contents()==['課金','通販']
+        y=cards.nth(index).bounding_box()['y']
+        assert abs(y)<2,y
+    def scroll():
+        return page.evaluate('scrollY')
+    for index in (1,0):
+        page.evaluate('scrollTo(0,0)')
+        if page.evaluate('navigator.maxTouchPoints'):
+            cards.nth(index).locator('summary').tap()
+        else:
+            cards.nth(index).locator('summary').click()
+        settle_folds(page)
+        aligned(index)
+        before=scroll()
+        cards.nth(index).get_by_role('button',name='前月',exact=True).click()
+        assert scroll()==before
+        page.evaluate('scrollTo(0,25)')
+        toggle(index)
+        assert abs(scroll()-25)<2
+    page.evaluate('''()=>{
+        const [a,b]=document.querySelectorAll('#spending summary');
+        b.click(); b.click(); a.click();
+    }''')
+    settle_folds(page)
+    aligned(0)
+    toggle(1)
+    aligned(1)
+    toggle(1)
+    toggle(0)
+    # Interrupt the scroll with a real change of intent before the fold settles.
+    page.evaluate('''async ()=>{
+        scrollTo(0,0);
+        document.querySelectorAll('#spending summary')[1].click();
+        await new Promise(requestAnimationFrame);
+        window.dispatchEvent(new Event('resize'));
+        window.dispatchEvent(new Event('wheel'));
+        scrollTo(0,40);
+    }''')
+    settle_folds(page)
+    assert abs(scroll()-40)<2
+    toggle(1)
+    page.emulate_media(reduced_motion='reduce')
+    page.evaluate('scrollTo(0,0)')
+    toggle(1)
+    aligned(1)
+    assert not page.locator('#spending .moving').count()
+    toggle(1)
+    page.emulate_media(reduced_motion='no-preference')
+    page.evaluate('''async data=>{
+        scrollTo(0,0);
+        document.querySelectorAll('#spending summary')[1].click();
+        await new Promise(requestAnimationFrame);
+        showDashboard(data);
+        scrollTo(0,0);
+    }''',fixture)
+    page.wait_for_timeout(350)
+    assert scroll()==0
 
 
 with sync_playwright() as playwright:
