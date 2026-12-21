@@ -423,6 +423,35 @@ function personalRows_(config, locations = new Map(), report, schema) {
     version:signPagesValue_(['personal-v2',task,locations.get(task.id)?.row || null],config)}));
 }
 
+// Build the expected full row and the minimal RAW update without accessing Sheets.
+// Keep the row shape selected by personalRows_ (A:H, A:I or A:P).
+function personalSheetUpdate_(location,prior,task,progressed,checkOn) {
+  const {row,number} = location;
+  const {id,progressAt} = task;
+  const rename = task.title !== prior.title;
+  const target = "'自分のタスク'!";
+  const version = String(Number(task.revision)+1);
+  const next = [id,row[1],task.state,task.memo,version,task.state==='完了'?task.previous:'',task.due,progressAt];
+  const end = location.options ? ':P' : location.hasCheck ? ':I' : ':H';
+  if (location.hasCheck) next.push(task.checkOn);
+  if (location.options) next.push(task.reminder,task.notifyOn,task.kind,task.amount,task.procedure,task.defer,task.returnOn);
+  // A title-only save must preserve raw cells, including whitespace and date-only progress.
+  const titleOnly = rename && next.slice(9).every((v,i)=>v===(row[i+9] ?? '')) && !progressed && task.due === prior.due &&
+    (checkOn === undefined || checkOn === prior.checkOn);
+  if (rename) next[1] = task.title;
+  if (titleOnly) {
+    for (const i of [2,3,5,6,7,8]) if (i < next.length) next[i] = row[i] ?? '';
+  }
+  const start = rename ? 1 : 2;
+  const values = next.slice(start,titleOnly ? 5 : next.length)
+    .map((value,i)=>value === (row[i+start] ?? '') ? null : value);
+  return {
+    next, version, values,
+    readRange: target+'A'+number+end+number,
+    writeRange: target+(rename ? 'B' : 'C')+number+(titleOnly ? ':E' : end)+number
+  };
+}
+
 function savePersonal_(config,input) {
   const locations = new Map();
   const schema = {};
@@ -465,33 +494,18 @@ function savePersonal_(config,input) {
     if (!personal.some(row=>row.stamp === task.stamp && row.localOnly)) return stale;
     return {ok:true,personal};
   }
-  const {number,row} = location;
-  const target = "'自分のタスク'!";
+  const {row} = location;
   if (Number(task.revision) >= 999999999) return stale;
-  const rename = task.title !== prior.title;
-  if (rename && prior.pending) return stale;
+  if (task.title !== prior.title && prior.pending) return stale;
   if (prior.pending && prior.title !== row[1].trim()) return {ok:false,code:'TITLE_CONFLICT'};
-  const version = String(Number(task.revision)+1);
-  const next = [id,row[1],task.state,task.memo,version,task.state==='完了'?task.previous:'',task.due,progressAt];
-  const end = location.options ? ':P' : location.hasCheck ? ':I' : ':H';
-  if (location.hasCheck) next.push(task.checkOn);
-  if (location.options) next.push(task.reminder,task.notifyOn,task.kind,task.amount,task.procedure,task.defer,task.returnOn);
-  // A title-only save must preserve raw cells, including whitespace and date-only progress.
-  const titleOnly = rename && next.slice(9).every((v,i)=>v===(row[i+9] ?? '')) && !progressed && task.due === prior.due &&
-    (input.checkOn === undefined || input.checkOn === prior.checkOn);
-  if (rename) next[1] = task.title;
-  if (titleOnly) {
-    for (const i of [2,3,5,6,7,8]) if (i < next.length) next[i] = row[i] ?? '';
-  }
-  const start = rename ? 1 : 2;
-  const values = next.slice(start,titleOnly ? 5 : next.length)
-    .map((value,i)=>value === (row[i+start] ?? '') ? null : value);
+  const {next,version,values,readRange,writeRange} =
+    personalSheetUpdate_(location,prior,task,progressed,input.checkOn);
   // Re-check identity, version and all fields immediately before writing. Null leaves a cell untouched.
-  const latest = Sheets.Spreadsheets.Values.get(config.sheet.sheetId,target+'A'+number+end+number,
+  const latest = Sheets.Spreadsheets.Values.get(config.sheet.sheetId,readRange,
     {valueRenderOption:'FORMATTED_VALUE'}).values?.[0];
   if (JSON.stringify(latest)!==JSON.stringify(row)) return stale;
   Sheets.Spreadsheets.Values.update({values:[values]},config.sheet.sheetId,
-    target+(rename ? 'B' : 'C')+number+(titleOnly ? ':E' : end)+number,{valueInputOption:'RAW'});
+    writeRange,{valueInputOption:'RAW'});
   const confirmed = new Map();
   let personal = personalRows_(config,confirmed);
   const saved = confirmed.get(id)?.row;

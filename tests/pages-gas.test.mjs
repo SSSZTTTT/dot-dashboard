@@ -318,7 +318,13 @@ test('Pages GAS authorizes one-time Google codes and expires, renews, and revoke
   assert.equal(paused.progressAt,renamed.progressAt);
   assert.equal(edit(extended.personal[0],{options}).code,'STALE');
   assert.equal(edit(paused,{options:{...options,procedure:'javascript:bad'}}).code,'INVALID');
-  const shifted=edit(paused,{due:'2032-03-04'}).personal[0];
+  // A title-only edit on the 16-column schema must preserve all reminder and subscription cells.
+  const subscriptionBefore = manual[1].slice();
+  const retitled = edit(paused,{title:'架空の契約名'}).personal[0];
+  subscriptionBefore[1] = '架空の契約名';
+  subscriptionBefore[4] = String(Number(subscriptionBefore[4])+1);
+  assert.deepEqual(manual[1],subscriptionBefore);
+  const shifted=edit(retitled,{due:'2032-03-04'}).personal[0];
   assert.equal(shifted.notifyOn,'2032-03-01');
   assert.equal(shifted.amount,'0');
   const fixed=edit(shifted,{options:{...options,reminder:'日付',notifyOn:'2032-03-02'}}).personal[0];
