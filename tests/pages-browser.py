@@ -361,15 +361,15 @@ def check_task_tools(browser,address,source):
             const mail={title:'架空の受信処理',frequency:'Gmail受信時',waiting:true,state:'ok',label:'正常',key:'c'.repeat(64)};
             showDashboard({...data,tasks:[mail,{...data.tasks[2],recurring:true},data.tasks[1],data.tasks[0]]});
         }''',fixture)
-        group=page.locator('ul.runs')
+        group=page.locator('[data-group=runs]')
         assert group.locator('h3').all_text_contents()==['架空の要対応','架空の受信処理','毎日の定期実行','架空の予定']
-        mail=group.locator('li').filter(has_text='架空の受信処理')
+        mail=group.filter(has_text='架空の受信処理')
         mail.locator('summary').tap()
         assert '起動方式' in mail.inner_text() and 'Gmail受信時' in mail.inner_text()
         assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
         mail.locator('.pin').tap()
-        assert page.locator('.pinned details[open] h3').inner_text()=='架空の受信処理'
-        page.locator('.pinned .pin').tap()
+        assert page.locator('[data-group=pinned] details[open] h3').inner_text()=='架空の受信処理'
+        page.locator('[data-group=pinned] .pin').tap()
         assert mail.is_visible() and page.locator('#tasks h3').count()==4
         choose_filter(page,'waiting')
         assert group.count()==0 and page.locator('#tasks > ul h3').count()==2
@@ -850,7 +850,7 @@ def check_link_hits(page):
                  {label:'資料',url:'https://sample.example.test/b'}]}));
         showDashboard(data);
         window.linkHits=[];
-        document.querySelector('#tasks > ul.runs').onclick = e => {
+        document.querySelector('#tasks > ul').onclick = e => {
           e.preventDefault();
           window.linkHits.push(e.target.closest('a')?.pathname);
         };
@@ -937,7 +937,7 @@ def check_card_grid(page):
                 shifts[before['x']] = shifts.get(before['x'], 0) + growth
             else:
                 assert growth == 0
-        end = page.locator('#tasks > ul.runs').evaluate('ul => ul.getBoundingClientRect().bottom + scrollY')
+        end = page.locator('#tasks > ul').evaluate('ul => ul.getBoundingClientRect().bottom + scrollY')
         assert end == max(r['bottom'] for r in current)
 
     assert page.evaluate("""() => {
@@ -1404,11 +1404,11 @@ def check_personal(browser,address,source,extended=False):
         dialog.get_by_text('確定',exact=True).click()
         dialog.wait_for(state='hidden')
         assert rows[0]['notifyOn']=='2032-02-29' and rows[0]['returnOn']=='2032-03-02'
-        assert a.locator('.later .manual').count()==1 and not a.locator('#today button').count()
+        assert a.locator('[data-group=later].manual').count()==1 and not a.locator('#today button').count()
         b.locator('#refresh').click()
-        b.locator('.later').wait_for()
+        b.locator('[data-group=later]').wait_for()
         b.evaluate("Date.now=()=>Date.parse('2032-02-28T15:00:00Z');expireBars()")
-        assert b.locator('.later .manual').count()==1 and b.locator('#today button').count()==1
+        assert b.locator('[data-group=later].manual').count()==1 and b.locator('#today button').count()==1
         b.locator('#today button').click()
         b.locator('.manual .own-actions').wait_for()
         assert '0円' in b.locator('.manual').inner_text()
@@ -1433,10 +1433,10 @@ def check_personal(browser,address,source,extended=False):
         dialog.get_by_label('一覧に戻す日（日本時間）').fill('2032-02-29')
         save()
         assert not rows[0]['notifyOn'] and rows[0]['returnOn']=='2032-02-29' and not rows[0]['due']
-        assert a.locator('.later .manual').count()==1
+        assert a.locator('[data-group=later].manual').count()==1
         a.evaluate("Date.now=()=>Date.parse('2032-02-28T15:00:00Z');expireBars()")
         a.locator('#tasks > ul .manual').wait_for()
-        assert a.locator('.own .manual .pin').get_attribute('aria-pressed')=='false'
+        assert a.locator('[data-group=own].manual .pin').get_attribute('aria-pressed')=='false'
         edit()
         later.select_option('')
         save()
@@ -1485,7 +1485,7 @@ def check_personal(browser,address,source,extended=False):
     b.reload()
     b.locator('#managePins').wait_for()
     for page in (a,b):
-        assert page.locator('.runs h3').filter(has_text='毎日の定期実行').is_visible()
+        assert page.locator('[data-group=runs] h3').filter(has_text='毎日の定期実行').is_visible()
         assert page.locator('#spending .balance').is_visible()
         assert not page.locator('.completed').count()
     def btn(page,label):
@@ -1727,31 +1727,41 @@ def check_grouped(browser,html):
             return page.locator(selector+' h3').all_text_contents()
         assert page.locator('#tasks > :first-child').get_attribute('id')=='spending'
         assert names('#spending')==['課金','通販']
-        assert page.locator('.task-heading:visible').all_text_contents()==['ピン留め','自分のタスク','あとで確認','Dotの実行']
-        assert names('.pinned')==['固定実行','固定']
-        assert names('.own')==['超過','同順A','同順B','無期限','返信']
-        assert names('.later')==['後回し']
-        assert names('.runs')==['失敗','要確認','定期','受信']
-        assert '一部未確認' in page.locator('.runs').inner_text()
+        assert not page.locator('#tasks > h2:visible').count()
+        assert page.locator('#spending h2').inner_text()=='今月の支出'
+        for group,label in zip(('pinned','own','later','runs'),('ピン留め','自分のタスク','あとで確認','Dotの実行')):
+            assert page.locator(f'[data-group={group}] summary').first.evaluate(
+                "el=>document.getElementById(el.getAttribute('aria-describedby')).textContent")==label
+        gaps=page.locator('#tasks > ul').evaluate('''ul=>{
+            const boxes=[...ul.children].map(li=>li.querySelector('details').getBoundingClientRect());
+            return boxes.slice(1).map((b,i)=>Math.round(b.top===boxes[i].top ?
+                b.left-boxes[i].right : b.top-boxes[i].bottom));
+        }''')
+        assert len(gaps)==11 and set(gaps)=={8 if width<500 else 10},gaps
+        assert names('[data-group=pinned]')==['固定実行','固定']
+        assert names('[data-group=own]')==['超過','同順A','同順B','無期限','返信']
+        assert names('[data-group=later]')==['後回し']
+        assert names('[data-group=runs]')==['失敗','要確認','定期','受信']
+        assert '一部未確認' in page.locator('[data-group=runs]').nth(1).inner_text()
         assert names('.completed')==['終了','停止'] and not page.locator('.completed').evaluate('d=>d.open')
         assert len(set(names('#tasks')))==len(names('#tasks'))==16
         assert page.locator('.completed .pin').count()==0
-        assert page.locator('.runs .state').last.get_attribute('data-tone')!='warn'
-        assert page.locator('.runs .state').nth(1).get_attribute('data-tone')=='warn'
+        assert page.locator('[data-group=runs] .state').last.get_attribute('data-tone')!='warn'
+        assert page.locator('[data-group=runs] .state').nth(1).get_attribute('data-tone')=='warn'
         assert '一部未確認' in page.locator('.completed .info').last.text_content()
-        page.locator('.runs summary').first.click()
+        page.locator('[data-group=runs] summary').first.click()
         settle_folds(page)
-        assert page.locator('.runs .info').first.is_visible()
+        assert page.locator('[data-group=runs] .info').first.is_visible()
         page.evaluate("Date.now=()=>Date.parse('2032-02-28T15:00:00Z');expireBars()")
-        assert page.locator('.later').is_hidden() and '後回し' in names('.own')
-        assert names('.pinned')==['固定実行','固定']
-        assert page.locator('.runs details[open]').count()==1
+        assert page.locator('[data-group=later]').is_hidden() and '後回し' in names('[data-group=own]')
+        assert names('[data-group=pinned]')==['固定実行','固定']
+        assert page.locator('[data-group=runs] details[open]').count()==1
         choose_filter(page,'waiting')
         assert names('#tasks')==['返信','受信','要確認']
         choose_filter(page,'all')
         assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
         page.context.close()
-        print('PASS grouped cards',browser.browser_type.name,width)
+        print('PASS grouped cards',browser.browser_type.name,width,gaps)
 
 
 with sync_playwright() as playwright:

@@ -779,8 +779,18 @@ function arrangePins(list) {
   const rank = new Map([...pins].map((key,i) => [key,i]));
   const priority = item => syncPins ? rank.get(item.cardKey) ?? Infinity : Number(!pins.has(item.cardKey));
   const today = jstDay();
-  const grids = list.groups || [list];
-  const sorted = grids.flatMap(grid=>[...grid.children]).sort((a,b) =>
+  // One grid lets the next group fill the remaining slots on desktop.
+  const groups = ['pinned','own','later','runs'];
+  const sorted = [...list.children];
+  if (list.grouped) {
+    for (const item of sorted) {
+      const group = pins.has(item.cardKey) ? 'pinned' :
+        deferredUntil(item.deferred,today) ? 'later' : item.manualId ? 'own' : 'runs';
+      item.dataset.group = group;
+      item.querySelector('summary').setAttribute('aria-describedby','group-'+group);
+    }
+  }
+  sorted.sort((a,b) => groups.indexOf(a.dataset.group) - groups.indexOf(b.dataset.group) ||
     priority(a) - priority(b) || a.baseIndex - b.baseIndex);
   for (const item of [...sorted,...(list.spending?.children || [])]) {
     const button = item.querySelector('.pin');
@@ -789,29 +799,9 @@ function arrangePins(list) {
       button.setAttribute('aria-pressed', String(pinned));
       button.title = pinned ? 'ピン留めを解除' : 'ピン留め';
     }
-    if (item.spending) continue;
-    const dest = !list.groups || pins.has(item.cardKey) ? list :
-      deferredUntil(item.deferred,today) ? list.later :
-      item.manualId ? list.own : list.runs;
-    dest.append(item);
+    if (!item.spending) list.append(item);
   }
-  for (const grid of grids) {
-    if (grid.heading) grid.heading.hidden = grid.hidden = !grid.childElementCount;
-    positionCards(grid);
-  }
-}
-function createTaskGroups(list) {
-  list.own = element('ul');
-  list.later = element('ul');
-  list.runs = element('ul');
-  list.groups = [list,list.own,list.later,list.runs];
-  const labels = ['ピン留め','自分のタスク','あとで確認','Dotの実行'];
-  list.groups.forEach((grid,i)=>{
-    grid.className = ['pinned','own','later','runs'][i];
-    grid.heading = element('h2',labels[i]);
-    grid.heading.className = 'task-heading';
-    grid.setAttribute('aria-label',labels[i]);
-  });
+  positionCards(list);
 }
 function isStopped(row) {
   return row.cancelled || ['paused','stopped','cancelled'].includes(row.state) ||
@@ -1431,7 +1421,7 @@ function todayView(rows,list) {
     const midnight = now + day - jst%day;
     const today = new Date(jst).toISOString().slice(0,10);
     if (rendered === today) return midnight;
-    if (rendered && list.later) arrangePins(list);
+    if (rendered && list.grouped) arrangePins(list);
     rendered = today;
     const horizon = new Date(jst+3*day).toISOString().slice(0,10);
     const entries = [];
@@ -1518,7 +1508,7 @@ function showDashboard(input) {
       updateToday = todayView(data.manualStale ? [] : manual,list);
       const own = matching(key);
       if (key==='all') {
-        createTaskGroups(list);
+        list.grouped = true;
         own.sort((a,b)=>Number(b.state==='要対応')-Number(a.state==='要対応') ||
           Number(!a.due)-Number(!b.due) || (a.due || '').localeCompare(b.due || ''));
       }
@@ -1537,7 +1527,7 @@ function showDashboard(input) {
       }
       const targets = new Map();
       const ordered = orderedCards(rows);
-      if (list.groups) ordered.sort((a,b)=>Number(needsReview(b) && !b.monthly)-Number(needsReview(a) && !a.monthly));
+      if (list.grouped) ordered.sort((a,b)=>Number(needsReview(b) && !b.monthly)-Number(needsReview(a) && !a.monthly));
       for (const row of ordered) {
         const expense = spending && Array.isArray(row.monthly);
         const heading = expense ? spendingView.heading(row) : row.title;
@@ -1553,8 +1543,9 @@ function showDashboard(input) {
       const container = document.getElementById('tasks');
       cardSizes?.disconnect();
       container.replaceChildren();
-      if (list.groups) {
-        for (const grid of list.groups) container.append(grid.heading,grid);
+      if (list.grouped) {
+        list.hidden = !list.childElementCount;
+        container.append(list);
         if (!rows.length && !own.length && !done.length && !archived.length) container.append(empty);
       } else container.append(list.children.length ? list : empty);
       if (key === 'all' && data.memos?.length) {
@@ -1580,7 +1571,6 @@ function showDashboard(input) {
         section.append(toggle,archive);
         if (count) container.append(section);
         setupHighlights(container, data, targets, recent);
-        container.prepend(list.heading,list);
         if (spending) container.prepend(spending);
       }
       expireBars();

@@ -102,8 +102,7 @@ h3{font-size:14px;line-height:1.5;font-weight:600;overflow-wrap:anywhere}
 .statusline .chev{flex:none}
 #tasks li>details>summary{min-height:44px;align-content:center}
 #spending{margin-bottom:14px}
-#tasks .task-heading{margin-top:14px}
-#spending h2,.task-heading{font-size:13px;color:#a8ceff;margin:0 0 6px 2px}
+#spending h2{font-size:13px;color:#a8ceff;margin:0 0 6px 2px}
 #tasks #spending ul{grid-template-columns:minmax(0,1fr);grid-auto-rows:auto;align-items:start}
 #tasks #spending ul:is(:not(:has(details[open])),.paired){grid-template-columns:repeat(2,minmax(0,1fr));align-items:stretch}
 #spending ul:is(:not(:has(details[open])),.paired,.moving) details{height:100%}
@@ -315,6 +314,10 @@ summary>.memo-line b{flex:1 1 86px;min-width:0;white-space:nowrap;overflow:hidde
       <button id="addTask" hidden>＋ タスクを追加</button>
     </div>
     <p id="taskStatus" role="status"></p>
+    <span hidden id="group-pinned">ピン留め</span>
+    <span hidden id="group-own">自分のタスク</span>
+    <span hidden id="group-later">あとで確認</span>
+    <span hidden id="group-runs">Dotの実行</span>
     <div id="tasks"></div>
   </div>
   <noscript>表示には JavaScript が必要です。</noscript>
