@@ -474,17 +474,17 @@ function followSpending(target, animation, distance, returnY) {
   return stop;
 }
 
-// Measure spending cards only at the endpoints. Move the second card below
-// the first before widening either one, so their rectangles never intersect.
+// Interpolate both axes and scrolling together, including on reversal.
+// The active card masks its sibling while their paths cross.
 function toggleSpending(grid, target) {
   const slots = [...grid.children];
   const cards = slots.map(slot=>slot.firstElementChild);
   const bounds = grid.getBoundingClientRect();
-  const gap = parseFloat(getComputedStyle(grid).rowGap);
   function measure() {
+    const origin = grid.getBoundingClientRect();
     return slots.map(slot=>{
       const r = slot.getBoundingClientRect();
-      return {left:r.left-bounds.left, top:r.top-bounds.top, width:r.width, height:r.height};
+      return {left:r.left-origin.left, top:r.top-origin.top, width:r.width, height:r.height};
     });
   }
   const before = measure();
@@ -492,6 +492,8 @@ function toggleSpending(grid, target) {
   // return point until the final close actually commits.
   if (!cards.some(d=>d.open)) grid.returnY = window.scrollY;
   grid.endMotion?.(false);
+  // Measuring the temporary layout can shift or clamp scrollY.
+  const startY = window.scrollY;
   target.toggleAttribute('data-closing',target.open && !target.hasAttribute('data-closing'));
   target.open = true;
   const paired = cards.every(d=>!d.open || d.hasAttribute('data-closing'));
@@ -501,18 +503,10 @@ function toggleSpending(grid, target) {
   grid.classList.remove('measuring','paired');
 
   // On a repeated tap restart at the actual intermediate rectangles.
-  const frames = [before];
-  const narrow = paired ? after : before;
-  const wide = paired ? before : after;
-  if (narrow[1].top < narrow[0].height && wide[1].left < wide[0].width) {
-    frames.push([narrow[0],{...narrow[1],top:narrow[0].height+gap}]);
-  }
-  frames.push(after);
   grid.style.setProperty('--detail-width',bounds.width-2+'px');
   grid.classList.add('moving');
-  const keyframes = read=>frames.map((frame,i)=>({
-    offset:i===0 ? 0 : i===frames.length-1 ? 1 : paired ? .68 : .32, ...read(frame)
-  }));
+  target.parentElement.classList.add('spending-front');
+  const keyframes = read=>[before,after].map(read);
   const animations = slots.map((slot,i)=>slot.animate(keyframes(frame=>{
     const {left,top,width,height}=frame[i];
     return {left:left+'px',top:top+'px',width:width+'px',height:height+'px'};
@@ -520,6 +514,7 @@ function toggleSpending(grid, target) {
   const layout = grid.animate(keyframes(frame=>({
     height:Math.max(...frame.map(r=>r.top+r.height))+'px'
   })),foldTiming);
+  if (window.scrollY !== startY) window.scrollTo(window.scrollX,startY);
   let stopFollowing;
   if (!target.hasAttribute('data-closing')) {
     stopFollowing = followSpending(target,layout,bounds.top+after[cards.indexOf(target)].top);
@@ -534,6 +529,7 @@ function toggleSpending(grid, target) {
       if (d.hasAttribute('data-closing')) d.open = false;
       d.removeAttribute('data-closing');
     }
+    target.parentElement.classList.remove('spending-front');
     grid.classList.remove('moving');
     grid.style.removeProperty('--detail-width');
     for (const a of [...animations,layout]) a.cancel();

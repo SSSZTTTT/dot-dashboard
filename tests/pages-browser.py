@@ -325,7 +325,10 @@ def check_task_tools(browser,address,source):
                 const results=[0,40,80,120,160,200,240,280].map(ms=>{
                     animations.forEach(a=>a.currentTime=ms);
                     const [a,b]=cards.map(c=>c.getBoundingClientRect());
-                    return [a.right<=b.left+1 || a.bottom<=b.top+1,
+                    // When paths cross, the active opaque card must paint above the other.
+                    const front=+getComputedStyle(cards[1]).zIndex>0 &&
+                        getComputedStyle(cards[1].firstElementChild).backgroundImage!=='none';
+                    return [a.right<=b.left+1 || a.bottom<=b.top+1 || front,
                             b.right<=grid.getBoundingClientRect().right+1,
                             document.documentElement.scrollWidth<=innerWidth,b.width,b.height,b.x,b.y];
                 });
@@ -1791,6 +1794,34 @@ def check_spending_position(page):
         assert abs(y)<2,y
     def scroll():
         return page.evaluate('scrollY')
+    # Sample the painted outer box, including the first frame after layout settles.
+    for index in (0,1):
+        for opening in (True,False):
+            trace=cards.nth(index).evaluate('''async d=>{
+                const grid=d.closest('ul');
+                function box(){
+                    const r=d.getBoundingClientRect();
+                    return [r.width,r.height,r.left,r.top,scrollY];
+                }
+                const frames=[box()];
+                d.querySelector('summary').click();
+                while(grid.classList.contains('moving')){
+                    await new Promise(requestAnimationFrame);
+                    frames.push(box());
+                }
+                await new Promise(requestAnimationFrame);
+                frames.push(box());
+                return frames;
+            }''')
+            start,end=trace[0],trace[-1]
+            assert (end[0]>start[0])==opening and (end[1]>start[1])==opening
+            progress=[(r[0]-start[0])/(end[0]-start[0]) for r in trace]
+            assert any(.05<t<.95 for t in progress),trace
+            errors=[max(abs(r[i]-start[i]-(end[i]-start[i])*t) for r,t in zip(trace,progress))
+                    for i in range(1,5)]
+            print('diagonal',page.viewport_size['width'],index,opening,len(trace),[round(e,2) for e in errors])
+            assert max(errors)<2,trace
+            assert not page.locator('.spending-front').count()
     for index in (1,0):
         page.evaluate('scrollTo(0,0)')
         if page.evaluate('navigator.maxTouchPoints'):

@@ -109,6 +109,8 @@ h3{font-size:14px;line-height:1.5;font-weight:600;overflow-wrap:anywhere}
 #spending ul.measuring details[data-closing]>.info{display:none}
 #tasks #spending ul.moving{display:block;position:relative;overflow:hidden;overflow-anchor:none}
 #tasks #spending ul.moving>li{position:absolute;display:block;min-width:0}
+#spending ul.moving>li.spending-front{z-index:1}
+#spending ul.moving>li.spending-front>details{box-shadow:0 0 0 6px var(--bg)}
 #spending ul.moving .info{width:var(--detail-width)}
 #spending details{background:linear-gradient(110deg,#10223a,#0e1724);border-color:#26446c}
 #spending details[open]{border-color:var(--accent)}
