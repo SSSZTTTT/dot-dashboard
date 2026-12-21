@@ -26,7 +26,7 @@ output('gas/Index.html', source.replace(marker + '\n', ''));
 
 const read = load('src/Read.gs');
 output('gas/Code.gs', read + '\n' + load('src/Direct.gs'));
-const pages = ['src/spending.js', 'src/pages.js'].map(load).join('\n');
+const pages = ['src/spending.js', 'src/snapshot.js', 'src/pages.js'].map(load).join('\n');
 const template = load('src/Pages.html');
 if (!template.includes('/* APP */')) throw new Error('Missing Pages insertion point');
 output('pages/index.html', template.replace('/* APP */', () => pages + '\ninitPages();'));

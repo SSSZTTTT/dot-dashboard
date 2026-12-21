@@ -129,9 +129,10 @@ function loadGoogle() {
 }
 const todayBox = document.getElementById('today');
 const regularStatus = document.getElementById('regularStatus');
-let snapshot, updateToday;
+const dashboardSnapshot = createDashboardSnapshot({validSession, dateFormatter});
+let updateToday;
 function resetView(refreshing = false) {
-  if (!refreshing) snapshot = undefined;
+  if (!refreshing) dashboardSnapshot.clear();
   updateToday = undefined;
   todayBox.replaceChildren();
   regularStatus.textContent = '';
@@ -741,7 +742,7 @@ async function savePins(keys) {
     if (!check?.ok || !Array.isArray(check.pins?.keys) || !Number.isSafeInteger(check.pins.version)) throw Error();
     const remote = check.pins;
     const confirmed = result.ok && result.version === remote.version && JSON.stringify(keys) === JSON.stringify(remote.keys);
-    if (snapshot?.token === session) snapshot.pins = {value:remote,at:new Date().toISOString()};
+    dashboardSnapshot.savedPins(session, remote);
     state.version = remote.version;
     state.local = [];
     pins = new Set(remote.keys.filter(key=>state.names.has(key)));
@@ -1245,7 +1246,7 @@ function personalView(data, redraw) {
       personal.close();
       taskStatus.textContent = '';
       data.personal = rows;
-      if (snapshot?.token === token) snapshot.manual = {personal:rows,at:new Date().toISOString()};
+      dashboardSnapshot.savedPersonal(token, rows);
       redraw();
     } catch (_) {
       if (active()) block(saved ? '保存済みです。表示を更新してください。' :
@@ -1404,41 +1405,6 @@ function personalView(data, redraw) {
   };
 }
 
-// The snapshot lives only for this authenticated document, across explicit refreshes.
-function displaySnapshot(input) {
-  if (!Number.isFinite(Date.parse(input?.fetchedAt))) throw new Error('Expected snapshot');
-  if (!validSession(session) || snapshot?.token !== session) snapshot = {token:session};
-  const data = {...input};
-  const previous = at=>'前回取得分（'+dateFormatter.format(new Date(at))+' JST）';
-  const regularFailed = !Array.isArray(input.tasks) || !Number.isFinite(Date.parse(input.reflectedAt));
-  if (regularFailed) {
-    Object.assign(data,snapshot.regular || {tasks:[],completed:[],memos:[],reflectedAt:null});
-    data.regularWarning = '実行タスクを取得できません。' + (snapshot.regular ? previous(snapshot.regular.at) : '更新してください。');
-  } else if (input.regularSkipped) {
-    data.regularWarning = '実行タスク '+input.regularSkipped+' 件を読み飛ばしました。入力を確認して更新してください。';
-  } else {
-    const {tasks,completed,memos,reflectedAt,progressComplete,fetchedAt:at} = input;
-    snapshot.regular = {tasks,completed,memos,reflectedAt,progressComplete,at};
-  }
-  if (input.personal === null) {
-    data.personal = snapshot.manual?.personal || null;
-    data.manualWarning = '手動タスクを取得できません。' + (snapshot.manual ? previous(snapshot.manual.at) : '更新して再確認してください。');
-    data.manualStale = true;
-  } else if (input.personalSkipped) {
-    data.manualWarning = '手動タスク '+input.personalSkipped+' 件を読み飛ばしました。入力を確認して更新してください。';
-  } else if (Array.isArray(input.personal)) {
-    snapshot.manual = {personal:input.personal,at:input.personalFetchedAt || input.fetchedAt};
-  }
-  if (input.pins === null && snapshot.pins) {
-    data.pins = snapshot.pins.value;
-    data.pinWarning = 'ピンは'+previous(snapshot.pins.at)+'です。更新してください。';
-  } else if (input.pins && Array.isArray(input.pins.keys)) {
-    snapshot.pins = {value:input.pins,at:input.fetchedAt};
-  }
-  data.incomplete = !!(data.manualWarning || data.regularWarning);
-  return data;
-}
-
 function deferredUntil(row,today) {
   return row?.returnOn > today && (!row.due || row.returnOn < row.due);
 }
@@ -1500,7 +1466,7 @@ function taskGroups(tasks, active) {
 }
 
 function showDashboard(input) {
-  const data = displaySnapshot(input);
+  const data = dashboardSnapshot.display(input, session);
   regularStatus.textContent = data.regularWarning || '';
   regularStatus.hidden = !data.regularWarning;
   initPinView(data);
@@ -1686,7 +1652,7 @@ function loginFailed() {
 }
 
 async function prepare() {
-  snapshot = undefined;
+  dashboardSnapshot.clear();
   const current = ++generation;
   client = undefined;
   login.textContent = 'Google でログイン';

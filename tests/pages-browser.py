@@ -1654,6 +1654,17 @@ def check_personal(browser,address,source,extended=False):
     def refresh():
         a.locator('#refresh').tap()
         a.locator('#refresh').wait_for()
+    # A failed pin read keeps the last order but blocks editing until a clean refresh.
+    pinned = a.locator('#tasks > ul > li:has(.pin[aria-pressed=true]) h3')
+    order = pinned.all_text_contents()
+    assert order
+    override.update(pins=None)
+    refresh()
+    assert pinned.all_text_contents()==order and a.locator('#managePins').is_disabled()
+    assert '前回取得分' in a.locator('#pinMessage').text_content()
+    override.pop('pins')
+    refresh()
+    assert a.locator('#managePins').is_enabled() and not a.locator('#pinMessage').text_content()
     override.update(personal=None)
     refresh()
     assert '前回取得分' in a.locator('#taskStatus').inner_text() and '23:59' in a.locator('#taskStatus').inner_text()
@@ -1668,6 +1679,11 @@ def check_personal(browser,address,source,extended=False):
     override.update(personalSkipped=1)
     refresh()
     assert '1 件' in a.locator('#taskStatus').inner_text() and a.locator('.manual').count()==1
+    # A partial read after a reload must not become the fallback for a later failure.
+    override.clear()
+    override.update(personal=None)
+    refresh()
+    assert not a.locator('.manual').count() and '前回取得分' not in a.locator('#taskStatus').inner_text()
     override.clear()
     override.update(tasks=None)
     refresh()
