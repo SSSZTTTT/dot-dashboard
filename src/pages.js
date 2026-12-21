@@ -443,10 +443,13 @@ const foldTiming = {
   duration: Number(getComputedStyle(document.documentElement).getPropertyValue('--fold-ms')),
   fill:'both', easing:'ease-in-out'
 };
-// Follow the measured destination, not the moving second card. Only a
-// completed open gesture gets a final correction for rounding or reflow.
-function followSpending(target, animation, distance) {
+// Follow the same progress as the fold. A user gesture cancels both the
+// remaining motion and the final adjustment, without changing the fold.
+function followSpending(target, animation, distance, returnY) {
   const start = window.scrollY;
+  const root = document.documentElement;
+  const anchor = root.style.overflowAnchor;
+  root.style.overflowAnchor = 'none';
   let frame, active = true;
   function step() {
     if (!target.isConnected) return stop();
@@ -459,9 +462,11 @@ function followSpending(target, animation, distance) {
     active = false;
     cancelAnimationFrame(frame);
     for (const name of inputs) window.removeEventListener(name,stop,true);
-    if (settle === true && target.isConnected && target.open) {
-      window.scrollBy(0,target.getBoundingClientRect().top);
+    if (settle === true && target.isConnected) {
+      if (returnY !== undefined) window.scrollTo(window.scrollX,returnY);
+      else if (target.open) window.scrollBy(0,target.getBoundingClientRect().top);
     }
+    root.style.overflowAnchor = anchor;
   }
   const inputs = ['touchstart','wheel','pointerdown','keydown','click','pagehide'];
   for (const name of inputs) window.addEventListener(name,stop,{capture:true,passive:true});
@@ -483,6 +488,9 @@ function toggleSpending(grid, target) {
     });
   }
   const before = measure();
+  // The grid lives for one rendering. Reversing a close keeps the original
+  // return point until the final close actually commits.
+  if (!cards.some(d=>d.open)) grid.returnY = window.scrollY;
   grid.endMotion?.(false);
   target.toggleAttribute('data-closing',target.open && !target.hasAttribute('data-closing'));
   target.open = true;
@@ -512,8 +520,12 @@ function toggleSpending(grid, target) {
   const layout = grid.animate(keyframes(frame=>({
     height:Math.max(...frame.map(r=>r.top+r.height))+'px'
   })),foldTiming);
-  const stopFollowing = target.hasAttribute('data-closing') ? null :
-    followSpending(target,layout,bounds.top+after[cards.indexOf(target)].top);
+  let stopFollowing;
+  if (!target.hasAttribute('data-closing')) {
+    stopFollowing = followSpending(target,layout,bounds.top+after[cards.indexOf(target)].top);
+  } else if (paired && grid.returnY !== undefined) {
+    stopFollowing = followSpending(target,layout,grid.returnY-window.scrollY,grid.returnY);
+  }
   function finish(commit=true,settle=false) {
     if (grid.endMotion !== finish) return;
     delete grid.endMotion;
@@ -526,6 +538,7 @@ function toggleSpending(grid, target) {
     grid.style.removeProperty('--detail-width');
     for (const a of [...animations,layout]) a.cancel();
     stopFollowing?.(settle);
+    if (commit && paired) delete grid.returnY;
   }
   finish.width = bounds.width;
   grid.endMotion = finish;
@@ -553,15 +566,20 @@ document.addEventListener('click', event => {
   const details = summary?.parentElement;
   if (!details || event.defaultPrevented || !details.animate ||
       event.target.closest('a,button,input,select,textarea')) return;
-  const grid = details.closest('#spending ul');
+  const grid = details.matches('#spending > ul > li > details') ? details.closest('ul') : null;
   const previous = foldAnimations.get(details);
   if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
     grid?.endMotion?.();
     previous?.cancel();
     if (grid) {
       event.preventDefault();
+      if (!grid.querySelector('details[open]')) grid.returnY = window.scrollY;
       details.open = !details.open;
       if (details.open) window.scrollBy(0,details.getBoundingClientRect().top);
+      else if (!grid.querySelector('details[open]') && grid.returnY !== undefined) {
+        window.scrollTo(window.scrollX,grid.returnY);
+        delete grid.returnY;
+      }
     }
     return;
   }
@@ -577,6 +595,7 @@ document.addEventListener('click', event => {
     return;
   }
   const opening = !details.open;
+  if (grid && opening && !grid.querySelector('details[open]')) grid.returnY = window.scrollY;
   const start = details.getBoundingClientRect().height;
   // Measure the natural destination synchronously, before the next paint.
   if (opening) details.open = true;
@@ -587,7 +606,13 @@ document.addEventListener('click', event => {
     return;
   }
   const animation = details.animate([{height:start+'px'}, {height:end+'px'}],foldTiming);
-  const stopFollowing = grid && opening ? followSpending(details,animation,details.getBoundingClientRect().top) : null;
+  // A single spending card uses the normal height animation.
+  let stopFollowing;
+  if (grid && opening) {
+    stopFollowing = followSpending(details,animation,details.getBoundingClientRect().top);
+  } else if (grid?.returnY !== undefined && grid.querySelectorAll('details[open]').length===1) {
+    stopFollowing = followSpending(details,animation,grid.returnY-window.scrollY,grid.returnY);
+  }
   foldAnimations.set(details,animation);
   details.setAttribute('data-folding','');
   details.toggleAttribute('data-closing',!opening);
@@ -599,6 +624,7 @@ document.addEventListener('click', event => {
     animation.oncancel = animation.onfinish = null;
     animation.cancel();
     stopFollowing?.(settle);
+    if (grid && !grid.querySelector('details[open]')) delete grid.returnY;
   }
   animation.oncancel = clearAnimation;
   animation.onfinish = () => {

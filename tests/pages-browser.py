@@ -1781,6 +1781,7 @@ def check_spending_position(page):
         scrollTo(0,0);
     }''',fixture)
     cards=page.locator('#spending details')
+    assert page.evaluate('scrollY')==0 and not page.locator('#spending details[open]').count()
     def toggle(index):
         cards.nth(index).locator('summary').evaluate('s=>s.click()')
         settle_folds(page)
@@ -1803,8 +1804,9 @@ def check_spending_position(page):
         assert scroll()==before
         page.evaluate('scrollTo(0,25)')
         toggle(index)
-        assert abs(scroll()-25)<2
+        assert abs(scroll())<2
     page.evaluate('''()=>{
+        scrollTo(0,57);
         const [a,b]=document.querySelectorAll('#spending summary');
         b.click(); b.click(); a.click();
     }''')
@@ -1812,8 +1814,33 @@ def check_spending_position(page):
     aligned(0)
     toggle(1)
     aligned(1)
+    before=scroll()
     toggle(1)
+    assert abs(scroll()-before)<2
+    # There must be intermediate positions during the return, not a final jump.
+    trace=cards.first.evaluate('''async d=>{
+        const samples=[scrollY];
+        d.querySelector('summary').click();
+        while(d.closest('ul').classList.contains('moving')) {
+            await new Promise(requestAnimationFrame);
+            samples.push(scrollY);
+        }
+        return samples;
+    }''')
+    assert abs(scroll()-57)<2 and any(58<y<trace[0]-1 for y in trace),trace
+    # Reverse a close, switch cards, then close both. Only the first position counts.
+    page.evaluate('scrollTo(0,73)')
+    toggle(1)
+    page.evaluate('''async ()=>{
+        const [a,b]=document.querySelectorAll('#spending summary');
+        b.click();
+        await new Promise(requestAnimationFrame);
+        a.click();
+    }''')
+    settle_folds(page)
+    aligned(0)
     toggle(0)
+    assert abs(scroll()-73)<2
     # Interrupt the scroll with a real change of intent before the fold settles.
     page.evaluate('''async ()=>{
         scrollTo(0,0);
@@ -1826,12 +1853,24 @@ def check_spending_position(page):
     settle_folds(page)
     assert abs(scroll()-40)<2
     toggle(1)
+    assert abs(scroll())<2
+    toggle(0)
+    page.evaluate('''async ()=>{
+        document.querySelector('#spending summary').click();
+        await new Promise(requestAnimationFrame);
+        window.dispatchEvent(new Event('wheel'));
+        scrollTo(0,64);
+    }''')
+    settle_folds(page)
+    assert abs(scroll()-64)<2
+    assert page.evaluate("document.documentElement.style.overflowAnchor!=='none'")
     page.emulate_media(reduced_motion='reduce')
-    page.evaluate('scrollTo(0,0)')
+    page.evaluate('scrollTo(0,35)')
     toggle(1)
     aligned(1)
     assert not page.locator('#spending .moving').count()
     toggle(1)
+    assert abs(scroll()-35)<2
     page.emulate_media(reduced_motion='no-preference')
     page.evaluate('''async data=>{
         scrollTo(0,0);
@@ -1842,6 +1881,27 @@ def check_spending_position(page):
     }''',fixture)
     page.wait_for_timeout(350)
     assert scroll()==0
+    if page.viewport_size['width'] in (390,744,1280):
+        # Other disclosures must not inherit a return point, even mid-session.
+        page.evaluate('''data=>{
+            data.tasks=[{title:'独立集計',monthly:[]},...Array.from({length:60},
+                (_,i)=>({title:'通常'+i,state:'ok',label:'正常'}))];
+            showDashboard(data);
+            scrollTo(0,55);
+        }''',fixture)
+        toggle(0)
+        page.evaluate('scrollTo(0,85)')
+        for _ in range(2):
+            page.locator('#tasks > ul summary').first.evaluate('s=>s.click()')
+            settle_folds(page)
+            assert abs(scroll()-85)<2
+        toggle(0)
+        assert abs(scroll()-55)<2
+        toggle(0)
+        page.reload()
+        page.evaluate("data=>{data.tasks[0].monthly=[];showDashboard(data)}",fixture)
+        assert not page.locator('#spending details[open]').count()
+        assert page.evaluate("document.querySelector('#spending ul').returnY===undefined")
 
 
 with sync_playwright() as playwright:
