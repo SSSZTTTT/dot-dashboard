@@ -233,7 +233,7 @@ def check_task_tools(browser,address,source):
         assert page.locator('#message').is_hidden() and not page.locator('#message').text_content()
         assert group.locator('.balance strong').all_text_contents()==['2,400円','12,000円']
         assert spend.count()==2 and page.locator('#tasks > ul .balance').count()==0
-        assert group.bounding_box()['y'] < page.locator('#tasks > ul').bounding_box()['y']
+        assert group.bounding_box()['y'] < page.locator('#tasks > ul:visible').first.bounding_box()['y']
         for index,label in enumerate(['作品甲','架空店']):
             slot=spend.nth(index)
             assert slot.locator('.balance strong').is_visible()
@@ -249,8 +249,9 @@ def check_task_tools(browser,address,source):
             slot.locator('summary').tap()
             settle_folds(page)
         spend.last.locator('.pin').tap()
-        assert spend.first.locator('h3').inner_text()=='通販'
-        spend.first.locator('.pin').tap()
+        assert group.locator('h3').all_text_contents()==['課金','通販']
+        assert spend.last.locator('.pin').get_attribute('aria-pressed')=='true'
+        spend.last.locator('.pin').tap()
         assert spend.first.locator('h3').inner_text()=='課金'
         choose_filter(page,'upcoming')
         assert group.count()==0 and page.locator('#tasks > ul .balance').count()==2
@@ -360,29 +361,21 @@ def check_task_tools(browser,address,source):
             const mail={title:'架空の受信処理',frequency:'Gmail受信時',waiting:true,state:'ok',label:'正常',key:'c'.repeat(64)};
             showDashboard({...data,tasks:[mail,{...data.tasks[2],recurring:true},data.tasks[1],data.tasks[0]]});
         }''',fixture)
-        fold=page.locator('.routine')
-        toggle=fold.locator(':scope > summary')
-        assert toggle.inner_text().strip()=='定期・受信時の実行 2'
-        assert not fold.locator('h3').first.is_visible()
-        assert page.locator('#tasks > ul h3').all_text_contents()==['架空の予定','架空の要対応']
-        assert page.locator('#tasks h3').count()==4
-        toggle.tap()
-        mail=fold.locator('li').filter(has_text='架空の受信処理')
+        group=page.locator('ul.runs')
+        assert group.locator('h3').all_text_contents()==['架空の要対応','架空の受信処理','毎日の定期実行','架空の予定']
+        mail=group.locator('li').filter(has_text='架空の受信処理')
         mail.locator('summary').tap()
         assert '起動方式' in mail.inner_text() and 'Gmail受信時' in mail.inner_text()
         assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
         mail.locator('.pin').tap()
-        assert toggle.inner_text().strip()=='定期実行 1'
-        assert page.locator('#tasks > ul h3').first.inner_text()=='架空の受信処理'
-        page.locator('#tasks > ul .pin').first.tap()
+        assert page.locator('.pinned details[open] h3').inner_text()=='架空の受信処理'
+        page.locator('.pinned .pin').tap()
         assert mail.is_visible() and page.locator('#tasks h3').count()==4
         choose_filter(page,'waiting')
-        assert fold.count()==0 and page.locator('#tasks > ul h3').count()==2
+        assert group.count()==0 and page.locator('#tasks > ul h3').count()==2
         choose_filter(page,'all')
-        assert not mail.is_visible()
-        page.evaluate("data=>showDashboard({...data,tasks:[{...data.tasks[2],frequency:'メール受信',waiting:true}]})",fixture)
-        assert toggle.inner_text().strip()=='定期・受信時の実行 1'
-        print('PASS mail fold',width)
+        assert mail.is_visible()
+        print('PASS mail and recurring group',width)
     ctx.close()
 
 
@@ -547,12 +540,13 @@ def check_disclosure_motion(page):
             page.emulate_media(reduced_motion='reduce' if reduced else 'no-preference')
             page.evaluate('''data=>{
                 data.tasks[2].recurring=true;
+                data.tasks[4].cancelled=true;
                 data.tasks[3].monthly=[];
                 data.personal=[{id:'demo',title:'架空の用事',state:'返信待ち',memo:'架空の内容'}];
                 showDashboard(data);
             }''',fixture)
             for selector in ('#spending details','.manual details','#tasks > ul > li:not(.manual) > details',
-                             '.routine','.routine li > details','.completed'):
+                             '.completed'):
                 d=page.locator(selector).first
                 summary=d.locator(':scope > summary')
                 summary.focus()
@@ -585,9 +579,6 @@ def check_disclosure_motion(page):
                     assert all(abs(a-b)<1 for a,b in zip(up,reversed(down))),samples
                     if 'not(.manual)' in selector:
                         print(width,'Dot px',up,down)
-                if selector=='.routine':
-                    summary.press('Enter')
-                    settle_folds(page)
             if not reduced:
                 real=page.locator('.manual details').first.evaluate('''async d=>{
                     const result=[];
@@ -859,7 +850,7 @@ def check_link_hits(page):
                  {label:'資料',url:'https://sample.example.test/b'}]}));
         showDashboard(data);
         window.linkHits=[];
-        document.querySelector('#tasks > ul').onclick = e => {
+        document.querySelector('#tasks > ul.runs').onclick = e => {
           e.preventDefault();
           window.linkHits.push(e.target.closest('a')?.pathname);
         };
@@ -946,7 +937,7 @@ def check_card_grid(page):
                 shifts[before['x']] = shifts.get(before['x'], 0) + growth
             else:
                 assert growth == 0
-        end = page.locator('#tasks > ul').evaluate('ul => ul.getBoundingClientRect().bottom + scrollY')
+        end = page.locator('#tasks > ul.runs').evaluate('ul => ul.getBoundingClientRect().bottom + scrollY')
         assert end == max(r['bottom'] for r in current)
 
     assert page.evaluate("""() => {
@@ -1376,15 +1367,12 @@ def check_personal(browser,address,source,extended=False):
     if extended:
         override.update(personalOptions=True,personalCheck=True,personalTitleEdit=True)
         rows.append(dict(id='sample',key=key,version='v',title='架空の契約',memo='',state='要対応',due='2032-03-03',localOnly=False))
-        pins['keys'].append(key)
         a,b=device(320,[]),device(1280,[])
         for page in (a,b):
             page.set_default_timeout(6000)
             page.evaluate("Date.now=()=>Date.parse('2032-02-28T14:59:00Z');expireBars()")
         dialog=a.locator('#personal')
         def edit():
-            fold=a.locator('.later')
-            if fold.is_visible() and not fold.evaluate('el=>el.open'): fold.locator('summary').first.click()
             task=a.locator('.manual')
             if not task.locator('details').first.evaluate('el=>el.open'): task.locator('summary').click()
             task.get_by_text('編集・通知',exact=True).click()
@@ -1448,7 +1436,7 @@ def check_personal(browser,address,source,extended=False):
         assert a.locator('.later .manual').count()==1
         a.evaluate("Date.now=()=>Date.parse('2032-02-28T15:00:00Z');expireBars()")
         a.locator('#tasks > ul .manual').wait_for()
-        assert a.locator('#tasks > ul .manual .pin').get_attribute('aria-pressed')=='true'
+        assert a.locator('.own .manual .pin').get_attribute('aria-pressed')=='false'
         edit()
         later.select_option('')
         save()
@@ -1497,13 +1485,9 @@ def check_personal(browser,address,source,extended=False):
     b.reload()
     b.locator('#managePins').wait_for()
     for page in (a,b):
-        assert page.locator('.routine summary').first.inner_text().strip() == '定期実行 1'
-        assert not page.locator('.routine > ul > li').is_visible()
-        page.locator('.routine>summary').click()
-        assert page.locator('.routine > ul > li').is_visible()
+        assert page.locator('.runs h3').filter(has_text='毎日の定期実行').is_visible()
         assert page.locator('#spending .balance').is_visible()
-        page.get_by_text('完了済み（0）',exact=True).click()
-        assert page.locator('.completed .empty').is_visible()
+        assert not page.locator('.completed').count()
     def btn(page,label):
         return page.locator('#personal,.manual').get_by_role('button',name=label,exact=True)
     a.locator('#addTask').tap()
@@ -1542,7 +1526,7 @@ def check_personal(browser,address,source,extended=False):
     active.locator('summary').tap()
     assert active.locator('.pin').get_attribute('aria-pressed')=='true'
     btn(a,'完了').tap()
-    a.get_by_text('完了済み（1）',exact=True).wait_for()
+    a.get_by_text('完了済み・停止済み（1）',exact=True).wait_for()
     b.reload()
     b.locator('#managePins').click()
     assert b.locator('.pin-row').count()==2
@@ -1551,14 +1535,14 @@ def check_personal(browser,address,source,extended=False):
     synced(b)
     assert pins['keys']==[second,key,first]
     assert not b.locator('#tasks > ul .manual').count()
-    b.get_by_text('完了済み（1）',exact=True).click()
+    b.get_by_text('完了済み・停止済み（1）',exact=True).click()
     assert not b.locator('.completed .manual .pin').count()
     b.locator('.completed .manual summary').click()
     assert b.locator('.completed .manual p').inner_text()==memo
     assert '期限 2032-03-01' in b.locator('.completed .manual .info').inner_text()
     btn(b,'戻す').click()
     b.locator('#tasks > ul > .manual summary').wait_for()
-    assert b.get_by_text('完了済み（0）',exact=True).is_visible()
+    assert not b.locator('.completed').count()
     a.reload()
     a.get_by_text('返信待ち',exact=True).wait_for(timeout=5000)
     for page in (a,b):
@@ -1706,12 +1690,69 @@ def check_personal(browser,address,source,extended=False):
             data.completed = [{title:'架空の終了記録',progress}];
             showDashboard(data);
         }""",fixture)
-        page.get_by_text('完了済み（3）',exact=True).click()
-        assert page.locator('.completed h3').all_text_contents()==['架空の手動完了','架空の完了記録','架空の終了記録']
-        assert page.locator('#tasks > ul h3').all_text_contents()==['架空の中止','架空の失敗','架空の停止']
+        page.get_by_text('完了済み・停止済み（5）',exact=True).click()
+        assert page.locator('.completed h3').all_text_contents()==['架空の手動完了','架空の中止','架空の停止','架空の完了記録','架空の終了記録']
+        assert page.locator('#tasks > ul h3').all_text_contents()==['架空の失敗']
         assert '架空の編集' not in page.evaluate('JSON.stringify(localStorage)')
         page.context.close()
     print('personal tasks passed')
+
+def check_grouped(browser,html):
+    for width in (320,390,1280):
+        page=browser.new_page(viewport={'width':width,'height':840},is_mobile=width<500,has_touch=width<500)
+        page.set_default_timeout(5000)
+        page.route(origin+'/',lambda r:r.fulfill(content_type='text/html',body=html))
+        page.route(origin+'/config.js',lambda r:r.fulfill(content_type='application/javascript',body=''))
+        page.goto(origin+'/')
+        page.evaluate('''data=>{
+            Date.now=()=>Date.parse('2032-02-28T14:59:59Z');
+            const key=n=>n.toString(16).repeat(64);
+            const manual=(id,title,due='',state='要対応',returnOn='')=>
+                ({id:String(id),key:key(id),title,state,due,returnOn,memo:'テスト'});
+            data.personal=[manual(1,'返信','2032-02-20','返信待ち'),manual(2,'無期限'),
+                manual(3,'同順A','2032-03-03'),manual(4,'同順B','2032-03-03'),
+                manual(5,'後回し','','要対応','2032-02-29'),manual(6,'固定','','要対応','2032-03-01'),
+                manual(7,'終了','','完了'),manual(8,'超過','2032-02-26')];
+            data.tasks=[{title:'定期',recurring:true,state:'ok',label:'正常',order:1},
+                {title:'受信',waiting:true,label:'受信待ち',state:'unverified',review:true,order:2},
+                {title:'失敗',state:'failed',label:'失敗'},
+                {title:'要確認',waiting:true,review:true,state:'unverified',label:'一部未確認'},
+                {title:'停止',state:'paused',key:key(9),label:'一部未確認'},
+                {title:'固定実行',key:key(10)},{title:'集計A',monthly:[],billingCheckedAt:'',key:key(11)},
+                {title:'集計B',monthly:[],key:key(12)}];
+            data.pins={keys:[9,10,7,12,6].map(key),version:2};
+            showDashboard(data);
+        }''',fixture)
+        def names(selector):
+            return page.locator(selector+' h3').all_text_contents()
+        assert page.locator('#tasks > :first-child').get_attribute('id')=='spending'
+        assert names('#spending')==['課金','通販']
+        assert page.locator('.task-heading:visible').all_text_contents()==['ピン留め','自分のタスク','あとで確認','Dotの実行']
+        assert names('.pinned')==['固定実行','固定']
+        assert names('.own')==['超過','同順A','同順B','無期限','返信']
+        assert names('.later')==['後回し']
+        assert names('.runs')==['失敗','要確認','定期','受信']
+        assert '一部未確認' in page.locator('.runs').inner_text()
+        assert names('.completed')==['終了','停止'] and not page.locator('.completed').evaluate('d=>d.open')
+        assert len(set(names('#tasks')))==len(names('#tasks'))==16
+        assert page.locator('.completed .pin').count()==0
+        assert page.locator('.runs .state').last.get_attribute('data-tone')!='warn'
+        assert page.locator('.runs .state').nth(1).get_attribute('data-tone')=='warn'
+        assert '一部未確認' in page.locator('.completed .info').last.text_content()
+        page.locator('.runs summary').first.click()
+        settle_folds(page)
+        assert page.locator('.runs .info').first.is_visible()
+        page.evaluate("Date.now=()=>Date.parse('2032-02-28T15:00:00Z');expireBars()")
+        assert page.locator('.later').is_hidden() and '後回し' in names('.own')
+        assert names('.pinned')==['固定実行','固定']
+        assert page.locator('.runs details[open]').count()==1
+        choose_filter(page,'waiting')
+        assert names('#tasks')==['返信','受信','要確認']
+        choose_filter(page,'all')
+        assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
+        page.context.close()
+        print('PASS grouped cards',browser.browser_type.name,width)
+
 
 with sync_playwright() as playwright:
     binary = r'C:\Program Files\Google\Chrome\Application\chrome.exe' if os.name == 'nt' else '/usr/bin/chromium'
@@ -1719,6 +1760,7 @@ with sync_playwright() as playwright:
     html = (pages / 'index.html').read_text(encoding='utf8')
     if os.getenv('DOT_TEST_WEBKIT') == '1':
         webkit = playwright.webkit.launch()
+        check_grouped(webkit,html)
         check_personal(webkit,origin+'/',html,True)
         check_tablet_reload(webkit,origin+'/',html)
         check_read_sync(webkit,origin+'/',html)
@@ -1730,6 +1772,7 @@ with sync_playwright() as playwright:
         check_related(tablet)
         webkit.close()
         print('PASS WebKit tablet highlights and spending')
+    check_grouped(browser,html)
     check_personal(browser,origin+'/',html,True)
     check_viewport_panel(browser,origin+'/',html)
     check_viewport(browser,origin+'/',html)
@@ -1946,13 +1989,13 @@ with sync_playwright() as playwright:
                             d.nextAt = '2026-12-16T18:00:00+09:00';
                             showDashboard(data);
                         }""", fixture)
-                        for key, indices in [('all',[3,1,4,0,2]), ('review',[0]), ('progress',[4,1,0]),
-                                             ('upcoming',[3,4,1]), ('waiting',[0]), ('all',[3,1,4,0,2])]:
+                        for key, indices in [('all',[0,3,1,4,2]), ('review',[0]), ('progress',[4,1,0]),
+                                             ('upcoming',[3,4,1]), ('waiting',[0]), ('all',[0,3,1,4,2])]:
                             choose_filter(page,key)
                             assert page.locator('h3').all_text_contents() == [fixture['tasks'][i]['title'] for i in indices]
                             assert page.evaluate('document.documentElement.scrollWidth === innerWidth')
-                        assert page.locator('.state').nth(3).inner_text() == '実行 · 一部未確認'
-                        assert page.locator('summary').nth(3).locator('.milestones .current').inner_text() == '配達'
+                        assert page.locator('.state').first.inner_text() == '実行 · 一部未確認'
+                        assert page.locator('summary').first.locator('.milestones .current').inner_text() == '配達'
                         page.evaluate('data => showDashboard(data)', fixture)
                         assert page.locator('h3').all_text_contents() == [t['title'] for t in fixture['tasks']]
                         # Exercise the actual deadline with a local clock, including a suspended page.

@@ -325,12 +325,15 @@ function card(row, heading = row.title, spending = false) {
   const tracked = row.progress?.visible === true;
   const completedAt = tracked ? Date.parse(row.progress.completedAt) : NaN;
   const finished = Number.isFinite(completedAt);
-  const status = element('span', row.cancelled ? '中止' : tracked ? '実行 · ' + row.label : row.label);
+  const stopped = isStopped(row);
+  const cancelled = row.cancelled || row.state==='cancelled' || row.label==='中止';
+  const label = stopped ? (cancelled ? '中止' : '停止') : row.label;
+  const status = element('span', tracked && !stopped ? '実行 · ' + label : label);
   status.className = 'state';
-  const reviewRun = row.review && !(tracked && ['ok', 'unchanged'].includes(row.state));
+  const reviewRun = needsReview(row) && !(tracked && ['ok', 'unchanged'].includes(row.state));
   status.dataset.tone = row.state === 'failed' ? 'bad' : reviewRun ? 'warn' :
     row.state === 'not_run' ? 'idle' : 'good';
-  status.hidden = !finished && !row.cancelled && row.state === 'ok' && ['正常','成功'].includes(row.label);
+  status.hidden = !finished && !stopped && row.state === 'ok' && ['正常','成功'].includes(row.label);
   line.append(element('h3', heading), status, icon('chev'));
   const info = element('div');
   info.className = 'info';
@@ -345,12 +348,13 @@ function card(row, heading = row.title, spending = false) {
     const stamp = element('p');
     stamp.append(element('span', '完了確認'), timestamp(row.progress.completedAt));
     info.append(stamp);
-  } else if (row.waiting) {
+  } else if (!stopped && row.waiting) {
     const waiting = element('div');
     waiting.className = 'next';
     waiting.append(icon('mail'),'待機中（メール受信時）');
     summary.append(waiting);
   }
+  if (stopped && row.label && row.label!==label) info.append(element('p','直近の結果 '+row.label));
   if (row.frequency) {
     const frequency = element('p');
     frequency.append(element('span', row.waiting ? '起動方式' : '実行頻度'), element('span', row.frequency));
@@ -774,36 +778,48 @@ async function savePins(keys) {
 function arrangePins(list) {
   const rank = new Map([...pins].map((key,i) => [key,i]));
   const priority = item => syncPins ? rank.get(item.cardKey) ?? Infinity : Number(!pins.has(item.cardKey));
-  list.spending?.endMotion?.();
-  const fold = list.fold;
-  const later = list.later, today = jstDay();
-  const sorted = [...list.children,...(later?.grid.children || []),...(list.spending?.children || []),...(fold?.grid.children || [])].sort((a,b) =>
+  const today = jstDay();
+  const grids = list.groups || [list];
+  const sorted = grids.flatMap(grid=>[...grid.children]).sort((a,b) =>
     priority(a) - priority(b) || a.baseIndex - b.baseIndex);
-  sorted.forEach(item => {
+  for (const item of [...sorted,...(list.spending?.children || [])]) {
     const button = item.querySelector('.pin');
     if (button) {
       const pinned = pins.has(item.cardKey);
       button.setAttribute('aria-pressed', String(pinned));
       button.title = pinned ? 'ピン留めを解除' : 'ピン留め';
     }
-    const dest = later && deferredUntil(item.deferred,today) ? later.grid : list.spending && item.spending ? list.spending :
-      fold && item.routine && !pins.has(item.cardKey) ? fold.grid : list;
+    if (item.spending) continue;
+    const dest = !list.groups || pins.has(item.cardKey) ? list :
+      deferredUntil(item.deferred,today) ? list.later :
+      item.manualId ? list.own : list.runs;
     dest.append(item);
+  }
+  for (const grid of grids) {
+    if (grid.heading) grid.heading.hidden = grid.hidden = !grid.childElementCount;
+    positionCards(grid);
+  }
+}
+function createTaskGroups(list) {
+  list.own = element('ul');
+  list.later = element('ul');
+  list.runs = element('ul');
+  list.groups = [list,list.own,list.later,list.runs];
+  const labels = ['ピン留め','自分のタスク','あとで確認','Dotの実行'];
+  list.groups.forEach((grid,i)=>{
+    grid.className = ['pinned','own','later','runs'][i];
+    grid.heading = element('h2',labels[i]);
+    grid.heading.className = 'task-heading';
+    grid.setAttribute('aria-label',labels[i]);
   });
-  if (later) {
-    const count = later.grid.childElementCount;
-    later.section.hidden = !count;
-    later.toggle.replaceChildren('あとで確認（'+count+'）',icon('chev'));
-    positionCards(later.grid);
-  }
-  if (fold) {
-    const count = fold.grid.childElementCount;
-    fold.section.hidden = !count;
-    const receivesMail = [...fold.grid.children].some(item => item.mailTriggered);
-    fold.toggle.replaceChildren((receivesMail ? '定期・受信時の実行 ' : '定期実行 ')+count,icon('chev'));
-    positionCards(fold.grid);
-  }
-  positionCards(list);
+}
+function isStopped(row) {
+  return row.cancelled || ['paused','stopped','cancelled'].includes(row.state) ||
+    ['停止','停止済み','一時停止','中止'].includes(row.label);
+}
+function needsReview(row) {
+  if (row.waiting && /^(?:(?:Gmail|メール)?受信待ち|待機中(?:（メール受信時）)?)$/.test(row.label) && row.state!=='failed') return false;
+  return !!row.review || ['failed','unverified'].includes(row.state);
 }
 function addPin(list, item, row) {
   item.baseIndex = list.children.length;
@@ -971,7 +987,7 @@ function setupHighlights(container, data, targets, recent) {
       button.type = 'button';
       button.append(element('span',text), element('b',label), icon('chev'));
       button.addEventListener('click', () => {
-        const fold = target.closest('.routine,.completed');
+        const fold = target.closest('.completed');
         if (fold) revealTarget(fold);
         const details = target.querySelector('details');
         if (details) revealTarget(details);
@@ -1437,10 +1453,8 @@ function todayView(rows,list) {
       button.append(element('span',row.title),element('b',label),icon('chev'));
       button.onclick = ()=>{
         if (filter !== 'all') filters.querySelector('[data-key="all"]').click();
-        const target = [...document.querySelectorAll('#tasks > ul .manual,.later .manual')].find(el=>el.manualId === row.id);
+        const target = [...document.querySelectorAll('#tasks > ul .manual')].find(el=>el.manualId === row.id);
         if (!target) return;
-        const later = target.closest('.later');
-        if (later) later.open = true;
         revealTarget(target.querySelector('details'));
         target.querySelector('summary').focus({preventScroll:true});
         requestAnimationFrame(()=>target.scrollIntoView({block:'center'}));
@@ -1477,8 +1491,9 @@ function showDashboard(input) {
   }
   const recent = data.regularWarning ? {changes:new Map()} : recentChanges(data);
   const isDone = row=>!row.cancelled && row.progress?.visible && Number.isFinite(Date.parse(row.progress.completedAt));
-  const archived = [...new Set([...data.tasks.filter(isDone),...(data.completed || []).filter(isDone)])];
-  const active = data.tasks.filter(row=>!isDone(row));
+  const history = row=>isDone(row) || isStopped(row);
+  const archived = [...new Set([...data.tasks,...(data.completed || [])].filter(history))];
+  const active = data.tasks.filter(row=>!history(row));
   const manualCard = personalView(data,renderGroups);
   function renderGroups() {
     const manual = (data.personal || []).filter(row=>row.state !== '完了');
@@ -1489,7 +1504,7 @@ function showDashboard(input) {
       for (const row of data.personal || []) {
         if (validSession(row.key)) syncPins.names.set(row.key,row.title);
       }
-      syncPins.hidden = new Set(done.map(row=>row.key));
+      syncPins.hidden = new Set([...done,...archived].map(row=>row.key));
     }
     const groups = taskGroups(data.tasks, active);
     filters.replaceChildren();
@@ -1502,22 +1517,15 @@ function showDashboard(input) {
       const list = element('ul');
       updateToday = todayView(data.manualStale ? [] : manual,list);
       const own = matching(key);
-      if (key==='all' && own.some(row=>row.returnOn)) {
-        const section = element('details'), toggle = element('summary'), grid = element('ul');
-        section.className = 'later';
-        section.append(toggle,grid);
-        list.later = {section,toggle,grid};
+      if (key==='all') {
+        createTaskGroups(list);
+        own.sort((a,b)=>Number(b.state==='要対応')-Number(a.state==='要対応') ||
+          Number(!a.due)-Number(!b.due) || (a.due || '').localeCompare(b.due || ''));
       }
       for (const row of own) {
         const item = manualCard(row);
         addPin(list,item,row);
         list.append(item);
-      }
-      if (key === 'all' && rows.some(row=>row.recurring || row.waiting)) {
-        const section = element('details'), toggle = element('summary'), grid = element('ul');
-        section.className = 'routine';
-        section.append(toggle,grid);
-        list.fold = {section,toggle,grid};
       }
       // Reuse each monthly card, including its open details, pin and highlight target.
       let spending;
@@ -1528,27 +1536,27 @@ function showDashboard(input) {
         spending.append(element('h2','今月の支出'),list.spending);
       }
       const targets = new Map();
-      for (const row of orderedCards(rows)) {
+      const ordered = orderedCards(rows);
+      if (list.groups) ordered.sort((a,b)=>Number(needsReview(b) && !b.monthly)-Number(needsReview(a) && !a.monthly));
+      for (const row of ordered) {
         const expense = spending && Array.isArray(row.monthly);
         const heading = expense ? spendingView.heading(row) : row.title;
         const item = card(row,heading,expense);
         item.spending = expense;
-        item.mailTriggered = row.waiting;
-        item.routine = (row.recurring || row.waiting) && !row.cancelled && !row.review && row.state !== 'failed' && !row.progress?.visible &&
-          !row.monthly && !row.memos?.length && !Number.isSafeInteger(row.order);
         targets.set(row,item);
         addPin(list, item, row);
-        list.append(item);
+        (expense ? list.spending : list).append(item);
       }
       arrangePins(list);
       const empty = element('p', data.incomplete ? '一部のタスクを取得できません。' : key === 'progress' ? '進捗記録に表示できる項目がありません。' : '該当するタスクはありません。');
       empty.className = 'empty';
       const container = document.getElementById('tasks');
       cardSizes?.disconnect();
-      container.replaceChildren(list.children.length || list.later || list.fold || spending ? list : empty);
-      if (spending) container.prepend(spending);
-      if (list.later) container.append(list.later.section);
-      if (list.fold) container.append(list.fold.section);
+      container.replaceChildren();
+      if (list.groups) {
+        for (const grid of list.groups) container.append(grid.heading,grid);
+        if (!rows.length && !own.length && !done.length && !archived.length) container.append(empty);
+      } else container.append(list.children.length ? list : empty);
       if (key === 'all' && data.memos?.length) {
         const section = element('section');
         section.id = 'memos';
@@ -1560,7 +1568,7 @@ function showDashboard(input) {
         const section = element('details');
         section.className = 'completed';
         const count = done.length + archived.length;
-        const toggle = element('summary', '完了済み（' + count + (data.incomplete ? '・一部未取得' : '') + '）');
+        const toggle = element('summary', '完了済み・停止済み（' + count + (data.incomplete ? '・一部未取得' : '') + '）');
         toggle.append(icon('chev'));
         const archive = element('ul');
         for (const row of done) archive.append(manualCard(row));
@@ -1569,16 +1577,11 @@ function showDashboard(input) {
           targets.set(row,item);
           archive.append(item);
         }
-        section.append(toggle);
-        if (count) section.append(archive);
-        else {
-          const hint = element('p',data.incomplete || data.progressComplete === false ?
-            '完了済みの情報を一部取得できません。' : '完了済みのタスクはありません。');
-          hint.className = 'empty';
-          section.append(hint);
-        }
-        container.append(section);
+        section.append(toggle,archive);
+        if (count) container.append(section);
         setupHighlights(container, data, targets, recent);
+        container.prepend(list.heading,list);
+        if (spending) container.prepend(spending);
       }
       expireBars();
       if (cardSizes) for (const grid of container.querySelectorAll('ul')) {
