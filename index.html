@@ -1681,11 +1681,6 @@ function recentChanges(data) {
       }
     }
     compare('stage',current.stage,validSession(old.stage) && current.earlier?.includes(old.stage),'配送が進行');
-    const amount = validSession(current.period) && validSession(current.amount);
-    compare('amount',amount ? current.amount : undefined,
-      amount && old.period === current.period && validSession(old.amount) && current.amount !== old.amount,'金額変更');
-    if (amount) record.period = current.period;
-    else if (validSession(old.period)) record.period = old.period;
     const oldLinks = Array.isArray(old.links) ? old.links.filter(validSession) : null;
     const links = Array.isArray(current.links) ? current.links.filter(validSession) : null;
     if (links || oldLinks) {
