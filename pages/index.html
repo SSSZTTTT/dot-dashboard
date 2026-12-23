@@ -102,20 +102,18 @@ h3{font-size:14px;line-height:1.5;font-weight:600;overflow-wrap:anywhere}
 .statusline .chev{flex:none}
 #tasks li>details>summary{min-height:44px;align-content:center}
 #events{margin-bottom:14px}
-#events h2{font-size:13px;color:#a8ceff;margin:0 0 6px 2px}
-#events details{--tone:var(--blue);margin-top:5px}
-#events [data-tone=yellow]{--tone:#ffd36a}
-#events [data-tone=red]{--tone:#ff858b}
+#events details:not([hidden])~details{margin-top:5px}
+#events [data-tone=yellow] summary span{color:#ffd36a}
+#events [data-tone=red] summary span{color:#ff858b}
 #events summary{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:3px 8px;align-items:center;min-height:44px;padding:8px 10px;font-size:13px}
 #events b{overflow-wrap:anywhere}
-#events time,#events summary span{font-size:12px;text-align:right;white-space:nowrap;color:var(--tone)}
-#events progress{appearance:none;-webkit-appearance:none;border:0;border-radius:4px;overflow:hidden;width:100%;min-width:0;height:5px;background:var(--progress-track);accent-color:var(--tone)}
+#events time,#events summary span{font-size:12px;text-align:right;white-space:nowrap;color:var(--blue)}
+#events progress{appearance:none;-webkit-appearance:none;border:0;border-radius:4px;overflow:hidden;width:100%;min-width:0;height:5px;background:var(--progress-track);accent-color:var(--blue)}
 #events progress::-webkit-progress-bar{background:var(--progress-track)}
-#events progress::-webkit-progress-value{background:var(--tone)}
-#events progress::-moz-progress-bar{background:var(--tone)}
+#events progress::-webkit-progress-value{background:var(--blue)}
+#events progress::-moz-progress-bar{background:var(--blue)}
 #events p{font-size:12px;color:var(--amber)}
 #spending{margin-bottom:14px}
-#spending h2{font-size:13px;color:#a8ceff;margin:0 0 6px 2px}
 #tasks #spending ul{grid-template-columns:minmax(0,1fr);grid-auto-rows:auto;align-items:start}
 #tasks #spending ul:is(:not(:has(details[open])),.paired){grid-template-columns:repeat(2,minmax(0,1fr));align-items:stretch}
 #spending ul:is(:not(:has(details[open])),.paired,.moving) details{height:100%}
@@ -935,7 +933,7 @@ function eventSection(events) {
   if (events === undefined || (events && !events.items.length && !events.incomplete)) return;
   const section = element('section');
   section.id = 'events';
-  section.append(element('h2','アークナイツ · 開催期間'));
+  section.setAttribute('aria-label','アークナイツ · 開催期間');
   if (!events || events.incomplete) {
     section.append(element('p',events ? '一部のイベントを読み取れません。' : 'イベントを取得できません。'));
   }
@@ -2295,7 +2293,8 @@ function showDashboard(input) {
         spending = element('section');
         spending.id = 'spending';
         list.spending = element('ul');
-        spending.append(element('h2','今月の支出'),list.spending);
+        spending.setAttribute('aria-label','今月の支出');
+        spending.append(list.spending);
       }
       const targets = new Map();
       const ordered = orderedCards(rows);

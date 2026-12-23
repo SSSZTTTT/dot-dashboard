@@ -225,7 +225,7 @@ def check_task_tools(browser,address,source):
     spend=group.locator('li:has(>details)')
     for width in (320,375,390,1280):
         page.set_viewport_size({'width':width,'height':844})
-        assert group.locator('h2').inner_text()=='今月の支出'
+        assert group.get_attribute('aria-label')=='今月の支出' and not group.locator('h2').count()
         assert not group.locator('.state:visible').count()
         assert not page.locator('#tasks .state:visible').filter(has_text='正常').count()
         assert page.locator('#tasks .state:visible').filter(has_text='一部未確認').count()
@@ -1735,7 +1735,7 @@ def check_grouped(browser,html,baseline=False):
         assert page.locator('#tasks > :first-child').get_attribute('id')=='spending'
         assert names('#spending')==['課金','通販']
         assert not page.locator('#tasks > h2:visible').count()
-        assert page.locator('#spending h2').inner_text()=='今月の支出'
+        assert page.get_by_role('region',name='今月の支出').is_visible()
         for group,label in zip(('pinned','own','later','runs'),('ピン留め','自分のタスク','あとで確認','Dotの実行')):
             assert page.locator(f'[data-group={group}] summary').first.evaluate(
                 "el=>document.getElementById(el.getAttribute('aria-describedby')).textContent")==label
@@ -1962,6 +1962,21 @@ def check_events(browser,html):
         assert cards.count()==2
         first=cards.first
         assert first.locator('b').inner_text()=='架空の祭典'
+        assert page.get_by_role('region',name='アークナイツ · 開催期間').is_visible()
+        assert not page.locator('#events h2,#spending h2').count()
+        assert page.evaluate('''()=>{
+            const y=s=>document.querySelector(s).getBoundingClientRect().top;
+            return y('#spending')===y('#spending ul') && y('#events')===y('#events details:not([hidden])');
+        }''')
+        blue='rgb(105, 170, 255)'
+        for hours,color in [(49,blue),(48,'rgb(255, 211, 106)'),(24,'rgb(255, 133, 139)')]:
+            page.evaluate("h=>{window.now=Date.parse('2032-12-24T03:59:00+09:00')-h*3600000;expireBars()}",hours)
+            colors=cards.filter(has_text='架空の祭典').evaluate('''d=>['time','progress','summary span'].map(s=>{
+                const style=getComputedStyle(d.querySelector(s));
+                return s==='progress' ? style.accentColor : style.color;
+            })''')
+            assert colors==[blue,blue,color],colors
+        page.evaluate("window.now=Date.parse('2032-12-24T00:01:00+09:00');expireBars()")
         assert first.locator('time').inner_text()=='12/24 03:59終了'
         assert first.get_attribute('data-tone')=='red' and cards.last.get_attribute('data-tone')=='yellow'
         assert first.locator('b').bounding_box()['y']-first.locator('time').bounding_box()['y']<2

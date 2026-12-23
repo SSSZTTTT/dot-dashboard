@@ -287,7 +287,7 @@ function eventSection(events) {
   if (events === undefined || (events && !events.items.length && !events.incomplete)) return;
   const section = element('section');
   section.id = 'events';
-  section.append(element('h2','アークナイツ · 開催期間'));
+  section.setAttribute('aria-label','アークナイツ · 開催期間');
   if (!events || events.incomplete) {
     section.append(element('p',events ? '一部のイベントを読み取れません。' : 'イベントを取得できません。'));
   }
@@ -1647,7 +1647,8 @@ function showDashboard(input) {
         spending = element('section');
         spending.id = 'spending';
         list.spending = element('ul');
-        spending.append(element('h2','今月の支出'),list.spending);
+        spending.setAttribute('aria-label','今月の支出');
+        spending.append(list.spending);
       }
       const targets = new Map();
       const ordered = orderedCards(rows);
