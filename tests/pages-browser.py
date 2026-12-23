@@ -510,7 +510,7 @@ def check_highlights(page):
     settle_folds(page)
     assert changes.locator('.recent-read').is_hidden()
     changes.locator('summary').click()
-    assert changes.locator('b').inner_text() == '配送が進行・金額変更・リンク追加'
+    assert changes.locator('b').inner_text() == '配送が進行・リンク追加'
     assert '架空' not in page.evaluate('localStorage.getItem(comparisonKey)')
     assert page.evaluate('document.documentElement.scrollWidth === innerWidth')
     changes.locator('.recent-entries button').click()
@@ -1011,7 +1011,7 @@ def check_card_grid(page):
 def check_read_sync(browser,address,source):
     # Both devices use the deployed UI with isolated storage and a synthetic server.
     written, receipts, issued = [], {}, {}
-    current = {'amount':'a','links':[], 'fail':False,'tick':0}
+    current = {'stage':'a','amount':'5','links':[], 'fail':False,'tick':0}
     def rpc(route):
         req = json.loads(parse_qs(route.request.post_data)['payload'][0])
         assert req['token']==test_token
@@ -1024,8 +1024,16 @@ def check_read_sync(browser,address,source):
             task=data['tasks'][2]
             task['key']='f'*64
             data['pins']={'version':1,'keys':[task['key']]}
-            marks=[current['amount']]+current['links']
-            task['comparison']={'period':'9'*64,'amount':marks[0]*64,'links':[m*64 for m in marks[1:]]}
+            marks=[current['stage']]+current['links']
+            task['comparison']={'stage':marks[0]*64,'earlier':[v*64 for v in 'abcd' if v<marks[0]],
+                                'links':[m*64 for m in marks[1:]]}
+            for key,heading in [('7','課金'),('8','通販')]:
+                amount=current['amount'] if key=='7' else {'5':'3','6':'4','7':'8'}[current['amount']]
+                marks.append(amount)
+                row={'title':heading,'key':key*64,'monthly':[{'month':'2028-04','total':int(current['amount'])*100}],
+                     'comparison':{'period':'9'*64,'amount':amount*64}}
+                if key=='7': row['billingCheckedAt']='2028-04-02T09:00:00+09:00'
+                data['tasks'].append(row)
             at=1838289600000 + tick*1000
             tickets={}
             for mark in marks:
@@ -1083,7 +1091,20 @@ def check_read_sync(browser,address,source):
         assert page.locator('.urgent').is_visible()
         check_pin(page)
     phone,pc=device(320),device(1280)
-    current['amount']='b'
+    # A previous client already flagged both totals as unread.
+    phone.evaluate('''()=>{
+        const cache=readComparison();
+        for(const [key,mark] of [['7','5'],['8','3']]) Object.assign(cache.rows[key.repeat(64)],
+            {period:'9'.repeat(64),amount:mark.repeat(64),amountUntil:Date.now()+60000});
+        saveComparison(cache);
+    }''')
+    reload(phone,False)
+    assert phone.evaluate("Object.values(readComparison().rows).every(r=>!('amountUntil' in r))")
+    current['amount']='6'
+    for device_page in (phone,pc):
+        reload(device_page,False)
+        assert device_page.locator('#spending details').count()==2
+    current['stage']='b'
     reload(phone,True)
     reload(pc,True)
     reload(phone,True)
@@ -1091,9 +1112,10 @@ def check_read_sync(browser,address,source):
     acknowledge(phone)
     assert written==[['b']]
     reload(pc,False)
-    current['amount']='c'
+    current['stage']='c'
     reload(phone,True)
-    current['amount']='d'
+    current['stage']='d'
+    current['amount']='7'
     current['links']=['1','2']
     reload(pc,True)
     assert 'リンク追加' in pc.locator('.recent-entries').inner_text()
@@ -1114,10 +1136,9 @@ def check_read_sync(browser,address,source):
     assert set(receipts)=={'b','c','d','1','2'}
     reload(phone,False)
     reload(pc,False)
-    # A new occurrence may return to an amount acknowledged earlier.
-    current['amount']='b'
-    reload(pc,True)
-    assert pc.locator('.recent-entries b').inner_text()=='金額変更'
+    current['amount']='5'
+    reload(pc,False)
+    assert set(receipts)=={'b','c','d','1','2'}
     for page in (phone,pc):
         page.context.close()
     print('PASS shared read receipts, independent clients, stale snapshots, retries and duplicate clicks')
