@@ -317,13 +317,32 @@ function eventSection(events) {
     return {start,end,card,bar,remaining};
   }).sort((a,b)=>a.end-b.end);
   for (const entry of entries) section.append(entry.card);
+  const scaleKey='dot-dashboard.event-scale.v1';
+  let mode='shared';
+  try { if (localStorage.getItem(scaleKey)==='full') mode='full'; } catch (_) {}
+  const controls=element('div');
+  controls.className='event-scale';
+  controls.setAttribute('role','group');
+  controls.setAttribute('aria-label','開催期間バーの縮尺');
+  for (const [value,label] of [['shared','共通縮尺'],['full','全幅']]) {
+    const button=element('button',label);
+    button.type='button';
+    button.value=value;
+    button.addEventListener('click',()=>{
+      mode=value;
+      try { localStorage.setItem(scaleKey,mode); } catch (_) {}
+      expireBars();
+    });
+    controls.append(button);
+  }
+  section.append(controls);
   summaryViews.set(section,now=>{
-    let next=Infinity, visible=false;
+    let next=Infinity, longest=0;
     for (const {start,end,card,bar,remaining} of entries) {
       card.hidden=now<start || now>=end;
       if (now<start) next=Math.min(next,start);
       if (card.hidden) continue;
-      visible=true;
+      longest=Math.max(longest,end-start);
       const left=end-now;
       const tone=left<=24*hour ? 'red' : left<=48*hour ? 'yellow' : '';
       card.dataset.tone=tone;
@@ -335,7 +354,14 @@ function eventSection(events) {
       const step=left<=hour ? 60000 : hour;
       next=Math.min(next,end-(Math.ceil(left/step)-1)*step);
     }
-    section.hidden=!visible && !events?.incomplete && !!events;
+    controls.hidden=!longest;
+    section.hidden=!longest && !events?.incomplete && !!events;
+    for (const button of controls.children) button.setAttribute('aria-pressed',String(mode===button.value));
+    for (const {card,bar} of entries) {
+      if (card.hidden) continue;
+      // Only the track changes size. The native progress value stays relative to its own period.
+      bar.style.width=mode==='shared' ? (100*bar.max/longest)+'%' : '100%';
+    }
     return next;
   });
   return section;

@@ -2002,6 +2002,55 @@ def check_events(browser,html):
         assert '取得できません' in page.locator('#events').inner_text() and page.locator('#tasks h3').count()>0
         page.evaluate('data=>showDashboard({...data,events:{items:[]}})',fixture)
         assert page.locator('#events').count()==0
+        sample='''data=>{
+            const end=Date.parse('2032-04-15T10:00:00+09:00'), day=86400000;
+            window.now=end-2*day;
+            Date.now=()=>window.now;
+            const iso=t=>new Date(t).toISOString();
+            data.events={items:[14,7].map(n=>({name:'架空'+n,start:iso(end-n*day),
+                end:iso(end),updated:iso(window.now)}))};
+            window.sampleData=data;
+            showDashboard(data);
+        }'''
+        page.evaluate(sample,fixture)
+        controls=page.get_by_role('group',name='開催期間バーの縮尺')
+        shared=controls.get_by_role('button',name='共通縮尺')
+        full=controls.get_by_role('button',name='全幅')
+        def bars():
+            return page.locator('#events progress:visible').evaluate_all('''ps=>ps.map(p=>{
+                const w=p.getBoundingClientRect().width;
+                return [w,w*(1-p.position),p.position];
+            })''')
+        assert shared.get_attribute('aria-pressed')=='true'
+        a,b=bars()
+        assert a[0]>0 and abs(a[0]/2-b[0])<1 and abs(a[1]-b[1])<1,(a,b)
+        print('common remaining px',width,round(a[1],2),round(b[1],2))
+        page.locator('#events summary').first.click()
+        settle_folds(page)
+        (full.tap if width!=1280 else full.click)()
+        assert page.locator('#events details[open]').count()==1
+        c,d=bars()
+        assert c[0]==d[0]==a[0] and c[2]==a[2] and d[2]==b[2]
+        page.reload()
+        assert page.locator('#events').count()==0
+        page.evaluate(sample,fixture)
+        assert full.get_attribute('aria-pressed')=='true' and bars()[1][0]==a[0]
+        shared.click()
+        assert bars()==[a,b]
+        page.evaluate('''()=>{
+            sampleData.events.items.push({name:'架空追加',start:'2032-03-17T10:00:00+09:00',
+                end:'2032-04-14T10:00:00+09:00',updated:new Date(now).toISOString()});
+            showDashboard(sampleData);
+        }''')
+        assert abs(bars()[1][0]-a[0]/2)<1
+        page.evaluate('window.now+=86400000;expireBars()')
+        assert bars()[0][0]==a[0] and bars()[1][0]==b[0]
+        page.evaluate('sampleData.events.items.shift();showDashboard(sampleData)')
+        assert len(bars())==1 and bars()[0][0]==a[0]
+        full.click()
+        assert bars()[0][0]==a[0]
+        page.evaluate('window.now+=86400000;expireBars()')
+        assert controls.is_hidden() and page.locator('#events').is_hidden()
         page.evaluate('resetView()')
         assert page.locator('#dashboard').is_hidden()
         page.close()
