@@ -7,6 +7,34 @@ function sheetConfig_(properties) {
   return {sheetId, ranges, shoppingId};
 }
 
+// Owner-only snapshot from Dot. IDs stay on the server for deduplication.
+function readEvents_(id) {
+  if (!/^[\w-]{10,}$/.test(id)) throw Error('Event source');
+  const [header,...rows] = Sheets.Spreadsheets.Values.get(id, "'開催イベント'!A1:F", {
+    valueRenderOption:'UNFORMATTED_VALUE'
+  }).values;
+  const fields = ['イベントID','イベント名','開始（JST）','実終了（JST）','詳細URL','更新（JST）'];
+  if (!fields.every((name,i)=>header[i]===name)) throw Error('Event header');
+  const byId = new Map();
+  let incomplete = false;
+  for (const row of rows) {
+    if (!row.some(v=>v!=='' && v!=null)) continue;
+    const [key,name,from,to,url,stamp] = fields.map((_,i)=>typeof row[i]==='string' ? row[i].trim() : '');
+    const parse = value=>/^\d{4}-\d\d-\d\d \d\d:\d\d$/.test(value) ? taskTime_(value) : '';
+    const start=parse(from), end=parse(to), updated=parse(stamp);
+    if (!key || !name || !start || !end || start>=end || !updated) {
+      incomplete=true;
+      continue;
+    }
+    if (byId.has(key) && updated<=byId.get(key).updated) continue;
+    const event = {name,start,end,updated};
+    if (/^https:\/\/calendar\.google\.com\/calendar\/(?:event\?|u\/\d+\/r\/eventedit\/|r\/eventedit\/)[^\s\\]+$/.test(url)) event.url=url;
+    byId.set(key,event);
+  }
+  const items=[...byId.values()].filter(row=>Date.parse(row.end)>Date.now());
+  return {items,incomplete};
+}
+
 function taskTime_(raw) {
   if (!raw || raw === '—' || raw === '-') return '';
   const match = /^(\d{4})[/-](\d{1,2})[/-](\d{1,2})[ T](\d{1,2}):(\d{2})(?::(\d{2}))?(?: JST)?$/.exec(raw);

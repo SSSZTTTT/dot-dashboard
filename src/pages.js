@@ -283,6 +283,64 @@ function progressView(record, summary, info) {
 }
 const completionWindow = 72 * 60 * 60 * 1000;
 const spendingView = createSpendingView({element, icon, timestamp});
+function eventSection(events) {
+  if (events === undefined || (events && !events.items.length && !events.incomplete)) return;
+  const section = element('section');
+  section.id = 'events';
+  section.append(element('h2','アークナイツ · 開催期間'));
+  if (!events || events.incomplete) {
+    section.append(element('p',events ? '一部のイベントを読み取れません。' : 'イベントを取得できません。'));
+  }
+  const hour = 3600000;
+  const entries = (events?.items || []).map(event=>{
+    const start=Date.parse(event.start), end=Date.parse(event.end);
+    const card=element('details'), summary=element('summary');
+    const title=element('b',event.name), time=timestamp(event.end);
+    time.append('終了');
+    const bar=element('progress'), remaining=element('span');
+    bar.setAttribute('aria-label','開催期間の経過率');
+    bar.max=end-start;
+    summary.append(title,time,bar,remaining);
+    const info=element('div');
+    info.className='info';
+    for (const [label,value] of [['開始',start],['終了',end],['更新',Date.parse(event.updated)]]) {
+      info.append(element('div',label+'　'+dateFormatter.format(value)+' JST'));
+    }
+    const link=event.url && externalLink({url:event.url,label:'カレンダーで詳細を見る'});
+    if (link) {
+      const links=element('div');
+      links.className='related';
+      links.append(link);
+      info.append(links);
+    }
+    card.append(summary,info);
+    return {start,end,card,bar,remaining};
+  }).sort((a,b)=>a.end-b.end);
+  for (const entry of entries) section.append(entry.card);
+  summaryViews.set(section,now=>{
+    let next=Infinity, visible=false;
+    for (const {start,end,card,bar,remaining} of entries) {
+      card.hidden=now<start || now>=end;
+      if (now<start) next=Math.min(next,start);
+      if (card.hidden) continue;
+      visible=true;
+      const left=end-now;
+      const tone=left<=24*hour ? 'red' : left<=48*hour ? 'yellow' : '';
+      card.dataset.tone=tone;
+      bar.value=now-start;
+      const hours=Math.ceil(left/hour);
+      remaining.textContent='残り'+(left<=hour ? Math.ceil(left/60000)+'分' :
+        (hours>=24 ? Math.floor(hours/24)+'日' : '')+(hours%24 ? hours%24+'時間' : ''));
+      // Count down from the actual end, including the 48h / 24h boundaries.
+      const step=left<=hour ? 60000 : hour;
+      next=Math.min(next,end-(Math.ceil(left/step)-1)*step);
+    }
+    section.hidden=!visible && !events?.incomplete && !!events;
+    return next;
+  });
+  return section;
+}
+
 let expiryTimer;
 // A local one-shot timer removes only the summary visuals, preserving open details.
 function expireBars() {
@@ -310,6 +368,8 @@ function expireBars() {
   if (section && !section.querySelector('.memo')) section.remove();
   const highlights = document.querySelector('#tasks .highlights');
   if (highlights) nearest = Math.min(nearest, summaryViews.get(highlights)(now));
+  const events = document.getElementById('events');
+  if (events) nearest = Math.min(nearest, summaryViews.get(events)(now));
   if (updateToday) nearest = Math.min(nearest,updateToday(now));
   if (Number.isFinite(nearest)) expiryTimer = setTimeout(expireBars, Math.min(nearest - now, 2147483647));
 }
@@ -1635,6 +1695,8 @@ function showDashboard(input) {
         section.append(toggle,archive);
         if (count) container.append(section);
         setupHighlights(container, data, targets, recent);
+        const events=eventSection(data.events);
+        if (events) container.prepend(events);
         if (spending) container.prepend(spending);
       }
       expireBars();

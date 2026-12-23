@@ -205,6 +205,11 @@ function dashboardWithPins_(config) {
   } catch (_) {
     data.pins = null;
   }
+  try {
+    data.events = readEvents_(config.sheet.sheetId);
+  } catch (_) {
+    data.events = null;
+  }
   return data;
 }
 

@@ -1935,12 +1935,71 @@ def check_spending_position(page):
         assert page.evaluate("document.querySelector('#spending ul').returnY===undefined")
 
 
+def check_events(browser,html):
+    for width,height in [(320,800),(390,844),(744,1133),(1133,744),(1280,900)]:
+        page=browser.new_page(viewport={'width':width,'height':height},is_mobile=width!=1280,
+                              has_touch=width!=1280,timezone_id='America/Los_Angeles')
+        page.set_default_timeout(4000)
+        page.route(origin+'/',lambda r:r.fulfill(content_type='text/html',body=html))
+        page.route(origin+'/config.js',lambda r:r.fulfill(content_type='application/javascript',body=''))
+        page.goto(origin+'/')
+        assert page.locator('#events').count()==0
+        page.evaluate('''data=>{
+            window.now=Date.parse('2032-12-24T00:01:00+09:00');
+            Date.now=()=>window.now;
+            const base={start:'2032-12-20T00:00:00+09:00',updated:'2032-12-23T09:00:00+09:00'};
+            data.tasks[0].monthly=[];
+            data.events={items:[
+                {...base,name:'長い架空のイベント名と折返し確認用の文字列'.repeat(3),end:'2032-12-25T12:00:00+09:00'},
+                {...base,name:'架空の祭典',end:'2032-12-23T18:59:00.000Z',url:'https://calendar.google.com/calendar/event?eid=fictional'},
+                {...base,name:'未来',start:'2033-01-01T00:00:00+09:00',end:'2033-01-02T00:00:00+09:00'},
+                {...base,name:'終了',end:'2032-12-23T23:59:00+09:00'}
+            ]};
+            showDashboard(data);
+        }''',fixture)
+        group=page.locator('#spending + #events')
+        cards=group.locator('details:visible')
+        assert cards.count()==2
+        first=cards.first
+        assert first.locator('b').inner_text()=='架空の祭典'
+        assert first.locator('time').inner_text()=='12/24 03:59終了'
+        assert first.get_attribute('data-tone')=='red' and cards.last.get_attribute('data-tone')=='yellow'
+        assert first.locator('b').bounding_box()['y']-first.locator('time').bounding_box()['y']<2
+        assert group.evaluate('s=>[s,...s.querySelectorAll("summary,b,time")].every(e=>e.scrollWidth<=e.clientWidth+1 && e.scrollHeight<=e.clientHeight+1)')
+        assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
+        button=first.locator('summary')
+        (button.tap if width!=1280 else button.click)()
+        settle_folds(page)
+        assert '2032/12/24 03:59 JST' in first.locator('.info').inner_text()
+        assert first.locator('a').get_attribute('referrerpolicy')=='no-referrer'
+        progress=first.locator('progress')
+        before=progress.evaluate('p=>p.value')
+        page.evaluate("window.now+=3600000;document.dispatchEvent(new Event('visibilitychange'))")
+        assert progress.evaluate('p=>p.value')==before+3600000 and first.evaluate('d=>d.open')
+        page.evaluate("window.now=Date.parse('2032-12-24T03:58:59.900+09:00');expireBars();window.now+=100")
+        page.wait_for_function("document.querySelectorAll('#events details:not([hidden])').length===1")
+        assert cards.count()==1 and '長い' in cards.first.inner_text()
+        page.evaluate("window.now=Date.parse('2032-12-25T12:00:00+09:00');window.dispatchEvent(new Event('pageshow'))")
+        assert group.is_hidden()
+        page.evaluate("window.now=Date.parse('2033-01-01T00:00:00+09:00');document.dispatchEvent(new Event('visibilitychange'))")
+        assert cards.first.get_attribute('data-tone')=='red' and '未来' in cards.first.inner_text()
+        page.evaluate('data=>showDashboard({...data,events:null})',fixture)
+        assert '取得できません' in page.locator('#events').inner_text() and page.locator('#tasks h3').count()>0
+        page.evaluate('data=>showDashboard({...data,events:{items:[]}})',fixture)
+        assert page.locator('#events').count()==0
+        page.evaluate('resetView()')
+        assert page.locator('#dashboard').is_hidden()
+        page.close()
+        print('PASS events',browser.browser_type.name,width)
+
+
 with sync_playwright() as playwright:
     binary = r'C:\Program Files\Google\Chrome\Application\chrome.exe' if os.name == 'nt' else '/usr/bin/chromium'
     browser = playwright.chromium.launch(executable_path=binary)
     html = (pages / 'index.html').read_text(encoding='utf8')
     if os.getenv('DOT_TEST_WEBKIT') == '1':
         webkit = playwright.webkit.launch()
+        check_events(webkit,html)
         check_grouped(webkit,html)
         check_personal(webkit,origin+'/',html,True)
         check_tablet_reload(webkit,origin+'/',html)
@@ -1953,6 +2012,7 @@ with sync_playwright() as playwright:
         check_related(tablet)
         webkit.close()
         print('PASS WebKit tablet highlights and spending')
+    check_events(browser,html)
     check_grouped(browser,html)
     check_personal(browser,origin+'/',html,True)
     check_viewport_panel(browser,origin+'/',html)
@@ -2028,6 +2088,7 @@ with sync_playwright() as playwright:
             assert page.locator('#dashboard').is_hidden()
             assert page.locator('.related,.monthly').count() == 0
             assert '架空の要対応' not in page.content()
+            assert page.locator('#events').count()==0
             if account == 'unconfigured':
                 assert '接続設定が完了していません' in page.locator('#message').inner_text()
                 assert not calls
@@ -2227,12 +2288,16 @@ with sync_playwright() as playwright:
                             showDashboard(data);
                         }""", fixture)
                         assert page.locator('#memos').is_visible()
+                        page.evaluate('''data=>showDashboard({...data,events:{items:[{
+                            name:'架空の催し',start:'2000-01-01T00:00:00Z',end:'2099-01-01T00:00:00Z',
+                            updated:'2020-01-01T00:00:00Z'}]}})''',fixture)
+                        assert page.locator('#events').is_visible()
                         activate(second.get_by_role('button', name='ログアウト'))
                         second.get_by_text('Google アカウントで本人確認してください。').wait_for()
                         assert 'logout' in calls
                         page.locator('#dashboard').wait_for(state='hidden')
                         assert page.locator('#tasks h3').count() == 0
-                        assert page.locator('#memos,.memo,.memo-line').count() == 0
+                        assert page.locator('#events,#memos,.memo,.memo-line').count() == 0
                         assert page.locator('.related,.monthly').count() == 0
                         assert page.reload().ok
                         page.get_by_text('Google アカウントで本人確認してください。').wait_for()

@@ -4,6 +4,34 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 
+test('Events use real JST endpoints, keep only latest stable IDs and isolate invalid rows', () => {
+  const at = Date.parse('2032-12-24T00:01:00+09:00');
+  const end = '2032-12-24 03:59';
+  const link = 'https://calendar.google.com/calendar/event?eid=fictional';
+  const rows = [
+    ['イベントID','イベント名','開始（JST）','実終了（JST）','詳細URL','更新（JST）'],
+    ['x','架空A','2032-12-20 10:00',end,link,'2032-12-23 18:00'],
+    ['x','旧名','2032-12-20 10:00','2032-12-23 23:59','','2032-12-23 05:00'],
+    [],
+    ['y','別期限','2032-12-21 10:00',end,'https://calendar.google.com.example.test/','2032-12-23 18:00'],
+    ['z','不明','2032-12-22 10:00','2032-12-32 00:00','','2032-12-23 18:00'],
+    ['w','終了済み','2032-12-22 10:00','2032-12-24 00:01','','2032-12-23 18:00']
+  ];
+  let now=at;
+  const ctx=vm.createContext({Date:class extends Date { static now(){return now;} },
+    Sheets:{Spreadsheets:{Values:{get:()=>({values:rows})}}}});
+  vm.runInContext(readFileSync(new URL('../gas-pages/Read.gs',import.meta.url),'utf8'),ctx);
+  const result=ctx.readEvents_('synthetic-id');
+  assert.equal(result.incomplete,true);
+  assert.deepEqual(Array.from(result.items,x=>x.name),['架空A','別期限']);
+  assert.equal(result.items[0].url,link);
+  assert.equal(result.items[1].url,undefined);
+  now=Date.parse('2032-12-23T18:59:00Z');
+  assert.equal(ctx.readEvents_('synthetic-id').items.length,0);
+  rows[0][3]='未確認';
+  assert.throws(()=>ctx.readEvents_('synthetic-id'));
+});
+
 const totalsHeader = ['対象月','ポイント前合計（円）','利用ポイント（円）','商品券等（円）','返金（円）','差引後合計（円）'];
 const reportHeader = ['当時の報告額（円）','集計状態'];
 const memoHeader = ['メモID','紐づけ先タスク名','見出し','本文','表示期限（JST）','参照URL','状態','並び順'];
@@ -22,6 +50,8 @@ test('Pages GAS authorizes one-time Google codes and expires, renews, and revoke
   let count = 3, badRow = false;
   let cardSettings = [];
   let memoTab = true;
+  let eventReads = 0;
+  const eventHeader = ['イベントID','イベント名','開始（JST）','実終了（JST）','詳細URL','更新（JST）'];
   const idleTime = 30 * 24 * 60 * 60 * 1000;
   const origin = 'https://sssztttt.github.io';
   const settings = {
@@ -79,6 +109,10 @@ test('Pages GAS authorizes one-time Google codes and expires, renews, and revoke
     }},
     Sheets: {Spreadsheets: {Values: {get(id,range) {
       assert.equal(id,'synthetic-id');
+      if (range==="'開催イベント'!A1:F") {
+        eventReads++;
+        return {values:[eventHeader,['sample-private-key','架空の開催','2099-12-01 00:00','2099-12-24 03:59','','2099-12-20 09:00']]};
+      }
       if (range==="'自分のタスク'!A2:"+(manual[0].length===16?"P":manual[0].length===9?"I":"H")+"2") {
         assert.ok(locked);
         if (conflict) manual[1][3] = '競合';
@@ -174,6 +208,7 @@ test('Pages GAS authorizes one-time Google codes and expires, renews, and revoke
   assert.equal(result(post(read)).code, 'AUTH_REQUIRED');
   assert.equal(reads, 0);
   assert.equal(shoppingReads.length, 0);
+  assert.equal(eventReads,0);
 
   exchanged = false;
   verified = true;
@@ -188,6 +223,9 @@ test('Pages GAS authorizes one-time Google codes and expires, renews, and revoke
   assert.ok(!html.includes('unique-test-key'));
   assert.deepEqual(result(html).data.memos,[{heading:'架空の連絡',body:'本文'}]);
   assert.ok(!html.includes('private-id'));
+  assert.equal(eventReads,1);
+  assert.ok(!html.includes('sample-private-key'));
+  assert.equal(result(html).data.events.items[0].end,'2099-12-24T03:59:00+09:00');
   assert.equal(tasks.length, 3);
   assert.ok(result(html).data.progressComplete);
   assert.deepEqual(tasks[0].progress.confirmed.map(e => e.stage), ['国際輸送', '国内配送']);
