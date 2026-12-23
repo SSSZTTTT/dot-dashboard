@@ -112,11 +112,6 @@ h3{font-size:14px;line-height:1.5;font-weight:600;overflow-wrap:anywhere}
 #events progress::-webkit-progress-bar{background:var(--progress-track)}
 #events progress::-webkit-progress-value{background:var(--blue)}
 #events progress::-moz-progress-bar{background:var(--blue)}
-#events .event-scale{display:flex;justify-content:flex-end;gap:2px}
-#events .event-scale button{min-height:44px;min-width:52px;padding:0 10px;font-size:12px;color:var(--sub);position:relative}
-#events .event-scale button[aria-pressed=true]{color:var(--blue);font-weight:600}
-#events .event-scale button[aria-pressed=true]::after{content:'';position:absolute;inset:auto 9px 6px;height:2px;background:var(--accent);border-radius:2px}
-#events:has(.event-scale:not([hidden])){margin-bottom:2px}
 #events p{font-size:12px;color:var(--amber)}
 #spending{margin-bottom:14px}
 #tasks #spending ul{grid-template-columns:minmax(0,1fr);grid-auto-rows:auto;align-items:start}
