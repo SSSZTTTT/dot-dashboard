@@ -1284,7 +1284,7 @@ function reminderFields(form,field,row,state,due) {
   link.type = 'url';
   link.value = row?.procedure || '';
   const notify = taskSchedule(form,field,state,due,'通知日',row?.reminder,row?.notifyOn);
-  const later = taskSchedule(form,field,state,due,'一覧に戻す日',row?.defer,row?.returnOn);
+  const later = taskSchedule(form,field,state,due,'優先表示に戻す日',row?.defer,row?.returnOn);
   function update() {
     amount.parentElement.hidden = link.parentElement.hidden = !kind.value;
     link.disabled = amount.disabled = !kind.value;
@@ -1405,7 +1405,7 @@ function personalView(data, redraw) {
     if (laterOnly) {
       form.append(element('small',row.title+(row.due ? '・期限 '+row.due : '')));
       const later = taskSchedule(form,field,{value:row.state},{value:row.due,max:'9999-12-31'},
-        '一覧に戻す日',row.defer,row.returnOn);
+        '優先表示に戻す日',row.defer,row.returnOn);
       form.oninput = form.onchange = later.update;
       later.update();
       const actions = element('div'), submit = element('button','確定');
@@ -1516,7 +1516,7 @@ function personalView(data, redraw) {
     if (row.due && finished) info.append(element('div','期限 '+row.due));
     if (row.checkOn && row.state === '返信待ち') info.append(element('div','次に確認する日 '+row.checkOn));
     if (row.notifyOn && !finished) info.append(element('div','通知日 '+row.notifyOn));
-    if (row.returnOn && !finished) info.append(element('div','一覧に戻す日 '+row.returnOn));
+    if (row.returnOn && !finished) info.append(element('div','優先表示に戻す日 '+row.returnOn));
     if (row.kind) {
       info.append(element('div',row.kind+(row.amount ? '・'+Number(row.amount).toLocaleString('ja-JP')+'円' : '')));
       const link = externalLink({url:row.procedure,label:'公式手続き'});

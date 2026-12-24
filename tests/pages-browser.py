@@ -1405,7 +1405,7 @@ def check_personal(browser,address,source,extended=False):
             dialog.wait_for(state='hidden')
         edit()
         mode=dialog.get_by_label('通知日',exact=True)
-        later=dialog.get_by_label('一覧に戻す日',exact=True)
+        later=dialog.get_by_label('優先表示に戻す日',exact=True)
         due=dialog.locator('input[type=date]').first
         assert mode.input_value()==later.input_value()==''
         mode.select_option('3')
@@ -1454,7 +1454,7 @@ def check_personal(browser,address,source,extended=False):
         later.select_option('日付')
         dialog.get_by_label('種類').select_option('')
         dialog.get_by_text('期限をクリア').click()
-        dialog.get_by_label('一覧に戻す日（日本時間）').fill('2032-02-29')
+        dialog.get_by_label('優先表示に戻す日（日本時間）').fill('2032-02-29')
         save()
         assert not rows[0]['notifyOn'] and rows[0]['returnOn']=='2032-02-29' and not rows[0]['due']
         assert a.locator('[data-group=later].manual').count()==1
@@ -1769,6 +1769,15 @@ def check_grouped(browser,html,baseline=False):
         assert names('[data-group=pinned]')==['固定実行','固定']
         assert names('[data-group=own]')==['超過','同順A','同順B','無期限','返信']
         assert names('[data-group=later]')==['後回し']
+        later=page.locator('[data-group=later].manual')
+        date=later.get_by_text('優先表示に戻す日 2032-02-29',exact=True)
+        assert '2032-02-29' not in later.locator('summary').text_content()
+        assert date.count()==1 and date.is_hidden()
+        for opened in (True,False):
+            later.locator('summary').click()
+            settle_folds(page)
+            assert date.is_visible()==opened
+            assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
         assert names('[data-group=runs]')==['失敗','要確認','定期','受信']
         assert '一部未確認' in page.locator('[data-group=runs]').nth(1).inner_text()
         assert names('.completed')==['終了','停止'] and not page.locator('.completed').evaluate('d=>d.open')
