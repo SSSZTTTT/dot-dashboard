@@ -296,7 +296,6 @@ function eventSection(events) {
     const start=Date.parse(event.start), end=Date.parse(event.end);
     const card=element('details'), summary=element('summary');
     const title=element('b',event.name), time=timestamp(event.end);
-    time.append('終了');
     const bar=element('progress'), remaining=element('span');
     bar.setAttribute('aria-label','開催期間の経過率');
     bar.max=end-start;
@@ -306,7 +305,8 @@ function eventSection(events) {
     for (const [label,value] of [['開始',start],['終了',end],['更新',Date.parse(event.updated)]]) {
       info.append(element('div',label+'　'+dateFormatter.format(value)+' JST'));
     }
-    const link=event.url && externalLink({url:event.url,label:'カレンダーで詳細を見る'});
+    const link=event.newsUrl ? externalLink({url:event.newsUrl,label:'公式告知を見る'}) :
+      event.url && externalLink({url:event.url,label:'カレンダーで詳細を見る'});
     if (link) {
       const links=element('div');
       links.className='related';
@@ -314,26 +314,40 @@ function eventSection(events) {
       info.append(links);
     }
     card.append(summary,info);
-    return {start,end,card,bar,remaining};
-  }).sort((a,b)=>a.end-b.end);
-  for (const entry of entries) section.append(entry.card);
+    return {start,end,card,bar,remaining,time,source:event};
+  });
   summaryViews.set(section,now=>{
     let next=Infinity, longest=0;
-    for (const {start,end,card,bar,remaining} of entries) {
-      card.hidden=now<start || now>=end;
-      if (now<start) next=Math.min(next,start);
+    entries.sort((a,b)=>Number(a.start>now)-Number(b.start>now) ||
+      (a.start>now ? a.start-b.start : a.end-b.end));
+    let previous=section.querySelector('p');
+    for (const {start,end,card,bar,remaining,time,source} of entries) {
+      card.hidden=now>=end;
       if (card.hidden) continue;
       longest=Math.max(longest,end-start);
-      const left=end-now;
-      const tone=left<=24*hour ? 'red' : left<=48*hour ? 'yellow' : '';
-      card.dataset.tone=tone;
-      bar.value=now-start;
+      const sibling=previous ? previous.nextElementSibling : section.firstElementChild;
+      if (sibling!==card) section.insertBefore(card,sibling);
+      previous=card;
+      const upcoming=now<start;
+      const boundary=upcoming ? start : end;
+      const left=boundary-now;
+      const tone=upcoming ? 'upcoming' : left<=24*hour ? 'red' : left<=48*hour ? 'yellow' : '';
+      if (card.dataset.tone!==tone) {
+        card.dataset.tone=tone;
+        const full=dateFormatter.format(boundary);
+        const label=upcoming ? '開始' : '終了';
+        time.dateTime=upcoming ? source.start : source.end;
+        time.textContent=full.slice(5)+label;
+        time.title=full+' JST '+label;
+        time.setAttribute('aria-label',time.title);
+      }
+      bar.value=Math.max(0,now-start);
       const hours=Math.ceil(left/hour);
-      remaining.textContent='残り'+(left<=hour ? Math.ceil(left/60000)+'分' :
+      remaining.textContent=(upcoming ? '開始まで' : '残り')+(left<=hour ? Math.ceil(left/60000)+'分' :
         (hours>=24 ? Math.floor(hours/24)+'日' : '')+(hours%24 ? hours%24+'時間' : ''));
-      // Count down from the actual end, including the 48h / 24h boundaries.
+      // Wake at the next countdown tick, including the exact start or end.
       const step=left<=hour ? 60000 : hour;
-      next=Math.min(next,end-(Math.ceil(left/step)-1)*step);
+      next=Math.min(next,boundary-(Math.ceil(left/step)-1)*step);
     }
     section.hidden=!longest && !events?.incomplete && !!events;
     for (const {card,bar} of entries) {

@@ -1982,14 +1982,22 @@ def check_events(browser,html):
             data.events={items:[
                 {...base,name:'長い架空のイベント名と折返し確認用の文字列'.repeat(3),end:'2032-12-25T12:00:00+09:00'},
                 {...base,name:'架空の祭典',end:'2032-12-23T18:59:00.000Z',url:'https://calendar.google.com/calendar/event?eid=fictional'},
-                {...base,name:'未来',start:'2033-01-01T00:00:00+09:00',end:'2033-01-02T00:00:00+09:00'},
+                {...base,name:'予告',start:'2033-01-03T00:00:00+09:00',end:'2033-01-17T00:00:00+09:00'},
+                {...base,name:'未来',newsUrl:'https://arknights.jp/news/000000',start:'2033-01-01T00:00:00+09:00',end:'2033-01-02T00:00:00+09:00'},
                 {...base,name:'終了',end:'2032-12-23T23:59:00+09:00'}
             ]};
             showDashboard(data);
         }''',fixture)
         group=page.locator('#spending + #events')
         cards=group.locator('details:visible')
-        assert cards.count()==2
+        assert cards.count()==4
+        assert cards.locator('b').all_text_contents()[2:]==['未来','予告']
+        future=cards.nth(2)
+        assert future.locator('time').inner_text()=='01/01 00:00開始'
+        assert future.locator('summary span').inner_text().startswith('開始まで')
+        assert future.locator('progress').evaluate('p=>p.position===0 && getComputedStyle(p).backgroundColor==="rgb(88, 98, 113)"')
+        widths=cards.locator('progress').evaluate_all('ps=>ps.map(p=>p.getBoundingClientRect().width)')
+        assert abs(widths[3]/14-widths[2])<1 and abs(widths[1]/5.5-widths[2])<1,widths
         first=cards.first
         assert first.locator('b').inner_text()=='架空の祭典'
         assert page.get_by_role('region',name='アークナイツ · 開催期間').is_visible()
@@ -2008,7 +2016,7 @@ def check_events(browser,html):
             assert colors==[blue,blue,color],colors
         page.evaluate("window.now=Date.parse('2032-12-24T00:01:00+09:00');expireBars()")
         assert first.locator('time').inner_text()=='12/24 03:59終了'
-        assert first.get_attribute('data-tone')=='red' and cards.last.get_attribute('data-tone')=='yellow'
+        assert first.get_attribute('data-tone')=='red' and cards.nth(1).get_attribute('data-tone')=='yellow'
         assert first.locator('b').bounding_box()['y']-first.locator('time').bounding_box()['y']<2
         assert group.evaluate('s=>[s,...s.querySelectorAll("summary,b,time")].every(e=>e.scrollWidth<=e.clientWidth+1 && e.scrollHeight<=e.clientHeight+1)')
         assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
@@ -2022,12 +2030,27 @@ def check_events(browser,html):
         page.evaluate("window.now+=3600000;document.dispatchEvent(new Event('visibilitychange'))")
         assert progress.evaluate('p=>p.value')==before+3600000 and first.evaluate('d=>d.open')
         page.evaluate("window.now=Date.parse('2032-12-24T03:58:59.900+09:00');expireBars();window.now+=100")
-        page.wait_for_function("document.querySelectorAll('#events details:not([hidden])').length===1")
-        assert cards.count()==1 and '長い' in cards.first.inner_text()
+        page.wait_for_function("document.querySelectorAll('#events details:not([hidden])').length===3")
+        assert cards.count()==3 and '長い' in cards.first.inner_text()
         page.evaluate("window.now=Date.parse('2032-12-25T12:00:00+09:00');window.dispatchEvent(new Event('pageshow'))")
-        assert group.is_hidden()
-        page.evaluate("window.now=Date.parse('2033-01-01T00:00:00+09:00');document.dispatchEvent(new Event('visibilitychange'))")
+        assert cards.count()==2 and cards.first.get_attribute('data-tone')=='upcoming'
+        cards.first.locator('summary').click()
+        settle_folds(page)
+        news=cards.first.get_by_role('link',name='公式告知を見る')
+        assert news.get_attribute('referrerpolicy')=='no-referrer'
+        assert news.get_attribute('href')=='https://arknights.jp/news/000000'
+        info=cards.first.locator('.info').inner_text()
+        assert '2033/01/01 00:00 JST' in info and '2033/01/02 00:00 JST' in info
+        page.evaluate("window.now=Date.parse('2033-01-01T00:00:00+09:00')-100;expireBars();window.now+=100")
+        page.wait_for_function("document.querySelector('#events details:not([hidden])').dataset.tone==='red'")
+        assert cards.first.evaluate('d=>d.open') and cards.first.locator('time').inner_text()=='01/02 00:00終了'
+        assert cards.first.locator('summary span').inner_text().startswith('残り')
+        page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
         assert cards.first.get_attribute('data-tone')=='red' and '未来' in cards.first.inner_text()
+        page.evaluate("window.now=Date.parse('2033-01-03T01:00:00+09:00');document.dispatchEvent(new Event('visibilitychange'))")
+        assert cards.count()==1 and cards.first.locator('progress').evaluate('p=>p.position>0')
+        page.evaluate("window.now=Date.parse('2033-01-17T00:00:00+09:00');expireBars()")
+        assert group.is_hidden()
         page.evaluate('data=>showDashboard({...data,events:null})',fixture)
         assert '取得できません' in page.locator('#events').inner_text() and page.locator('#tasks h3').count()>0
         page.evaluate('data=>showDashboard({...data,events:{items:[]}})',fixture)

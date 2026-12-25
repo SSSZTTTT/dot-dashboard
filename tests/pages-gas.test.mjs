@@ -28,6 +28,16 @@ test('Events use real JST endpoints, keep only latest stable IDs and isolate inv
   assert.equal(result.items[1].url,undefined);
   now=Date.parse('2032-12-23T18:59:00Z');
   assert.equal(ctx.readEvents_('synthetic-id').items.length,0);
+  for (const [path,valid] of [
+    ['https://arknights.jp/news/000000',true],['https://www.arknights.jp/news/000000/',true],
+    ['https://arknights.jp.example.test/news/000000',false],['https://arknights.jp/other/000000',false],
+    ['http://arknights.jp/news/000000',false],['https://arknights.jp/news/000000?x=y',false]]) {
+    rows.push(['news:dummy','予告','2033-01-10 10:00','2033-01-20 10:00',path,'2032-12-23 18:00']);
+    const [future]=ctx.readEvents_('synthetic-id').items;
+    assert.equal(future.newsUrl,valid ? path : undefined);
+    assert.equal(future.url,undefined);
+    rows.pop();
+  }
   rows[0][3]='未確認';
   assert.throws(()=>ctx.readEvents_('synthetic-id'));
 });

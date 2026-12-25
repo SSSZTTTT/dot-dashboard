@@ -29,6 +29,7 @@ function readEvents_(id) {
     if (byId.has(key) && updated<=byId.get(key).updated) continue;
     const event = {name,start,end,updated};
     if (/^https:\/\/calendar\.google\.com\/calendar\/(?:event\?|u\/\d+\/r\/eventedit\/|r\/eventedit\/)[^\s\\]+$/.test(url)) event.url=url;
+    if (/^https:\/\/(?:www\.)?arknights\.jp\/news\/[0-9]+\/?$/.test(url)) event.newsUrl=url;
     byId.set(key,event);
   }
   const items=[...byId.values()].filter(row=>Date.parse(row.end)>Date.now());
