@@ -232,6 +232,8 @@ def check_task_tools(browser,address,source):
         assert group.locator('h3').all_text_contents()==['課金','通販']
         assert page.locator('#message').is_hidden() and not page.locator('#message').text_content()
         assert group.locator('.balance strong').all_text_contents()==['2,400円','12,000円']
+        assert '今月（' not in group.inner_text()
+        assert all(el.bounding_box()['height']>=44 for el in spend.locator('summary').all())
         assert spend.count()==2 and page.locator('#tasks > ul .balance').count()==0
         assert group.bounding_box()['y'] < page.locator('#tasks > ul:visible').first.bounding_box()['y']
         for index,label in enumerate(['作品甲','架空店']):
@@ -665,7 +667,7 @@ def check_related(page):
     card = spending.first
     assert cards.first.locator('.balance').count() == 0
     assert card.locator('.balance strong').inner_text() == '今月は未確認'
-    assert '今月（3月）' in card.locator('.balance').inner_text()
+    assert card.locator('.balance').get_attribute('aria-label')=='今月（3月）'
     assert card.locator('.related').is_hidden()
     card.locator('summary').click()
     links = card.locator('.related a')
@@ -713,7 +715,7 @@ def check_related(page):
     assert '一部未確認' not in shop.locator('summary').inner_text()
     assert spending.nth(2).locator('.month-state').inner_text() == '未確認'
     current = shop.locator('.balance').inner_text()
-    assert '今月（3月）' in current and '概算を含む' in current
+    assert '今月（' not in current and '概算を含む' in current
     assert not card.locator('.estimate').count()
     assert shop.locator('.balance strong').inner_text() == '1,600円'
     assert '月途中' not in shop.locator('.balance').inner_text()
@@ -786,7 +788,7 @@ def check_related(page):
         showDashboard(data);
     }""", fixture)
     front = card.locator('.balance')
-    assert front.is_visible() and '今月（1月）' in front.inner_text()
+    assert front.is_visible() and front.get_attribute('aria-label')=='今月（1月）'
     assert '月途中' not in front.inner_text() and '最終確認' not in front.inner_text()
     assert card.locator('.info .verified').is_hidden()
     assert front.locator('strong').inner_text() == '0円'
@@ -829,7 +831,7 @@ def check_related(page):
         Date.now = () => Date.parse('2027-01-31T15:00:00Z');
         document.dispatchEvent(new Event('visibilitychange'));
     }""")
-    assert '今月（2月）' in front.inner_text() and '今月は未確認' in front.inner_text()
+    assert front.get_attribute('aria-label')=='今月（2月）' and '今月は未確認' in front.inner_text()
     assert '円' not in front.inner_text()
     assert shop.locator('.balance strong').inner_text() == '今月は未確認'
     assert shop.locator('.sites strong').inner_text() == '700円'

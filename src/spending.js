@@ -51,7 +51,9 @@ function createSpendingView({element, icon, timestamp}) {
       status.textContent = !reliable ? '未確認' : entry.partial ? '一部未確認' : '';
       status.dataset.tone = 'warn';
     }
-    balance.replaceChildren(element('span', '今月（' + Number(month.slice(5)) + '月）'));
+    balance.replaceChildren();
+    balance.setAttribute('role','group');
+    balance.setAttribute('aria-label','今月（' + Number(month.slice(5)) + '月）');
     if (known && entry.reported) balance.append(element('small', '当時の報告額'));
     const amount = element('strong', known ? yen(entry.total) : '今月は未確認');
     if (known && Number.isSafeInteger(entry.gross)) amount.setAttribute('aria-label', '差引後合計 ' + amount.textContent);
