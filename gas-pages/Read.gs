@@ -30,6 +30,7 @@ function readEvents_(id) {
     const event = {name,start,end,updated};
     if (/^https:\/\/calendar\.google\.com\/calendar\/(?:event\?|u\/\d+\/r\/eventedit\/|r\/eventedit\/)[^\s\\]+$/.test(url)) event.url=url;
     if (/^https:\/\/(?:www\.)?arknights\.jp\/news\/[0-9]+\/?$/.test(url)) event.newsUrl=url;
+    if (/^https:\/\/(?!www\.)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.arknights\.jp(?:\/[^\s\\?#]*)?$/i.test(url)) event.webUrl=url;
     byId.set(key,event);
   }
   const items=[...byId.values()].filter(row=>Date.parse(row.end)>Date.now());

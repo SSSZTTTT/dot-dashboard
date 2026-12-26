@@ -38,6 +38,17 @@ test('Events use real JST endpoints, keep only latest stable IDs and isolate inv
     assert.equal(future.url,undefined);
     rows.pop();
   }
+  for (const [path,valid] of [
+    ['https://dummy-festival-2033.arknights.jp/',true],['https://dummy.arknights.jp/play/',true],
+    ['http://dummy.arknights.jp/',false],['https://www.arknights.jp/other',false],
+    ['https://dummy.arknights.jp.example.test/',false],['https://dummy.arknights.jp@evil.example/',false],
+    ['https://notarknights.jp/',false],['https://dummy.arknights.jp:9999/',false]]) {
+    rows.push(['web:dummy','架空（Webイベント）','2032-12-31 10:00','2033-01-05 10:00',path,'2032-12-23 18:00']);
+    const [web]=ctx.readEvents_('synthetic-id').items;
+    assert.equal(web.webUrl,valid ? path : undefined);
+    assert.equal(web.name,'架空（Webイベント）');
+    rows.pop();
+  }
   rows[0][3]='未確認';
   assert.throws(()=>ctx.readEvents_('synthetic-id'));
 });

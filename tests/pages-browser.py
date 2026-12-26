@@ -1982,7 +1982,7 @@ def check_events(browser,html):
             data.events={items:[
                 {...base,name:'長い架空のイベント名と折返し確認用の文字列'.repeat(3),end:'2032-12-25T12:00:00+09:00'},
                 {...base,name:'架空の祭典',end:'2032-12-23T18:59:00.000Z',url:'https://calendar.google.com/calendar/event?eid=fictional'},
-                {...base,name:'予告',start:'2033-01-03T00:00:00+09:00',end:'2033-01-17T00:00:00+09:00'},
+                {...base,name:'架空の予告（Webイベント）',webUrl:'https://dummy-festival-2033.arknights.jp/',start:'2033-01-03T00:00:00+09:00',end:'2033-01-17T00:00:00+09:00'},
                 {...base,name:'未来',newsUrl:'https://arknights.jp/news/000000',start:'2033-01-01T00:00:00+09:00',end:'2033-01-02T00:00:00+09:00'},
                 {...base,name:'終了',end:'2032-12-23T23:59:00+09:00'}
             ]};
@@ -1991,7 +1991,19 @@ def check_events(browser,html):
         group=page.locator('#spending + #events')
         cards=group.locator('details:visible')
         assert cards.count()==4
-        assert cards.locator('b').all_text_contents()[2:]==['未来','予告']
+        assert cards.locator('b').all_text_contents()[2:]==['未来','架空の予告（Webイベント）']
+        web=cards.last
+        assert web.get_attribute('data-tone')=='upcoming'
+        assert web.locator('summary a').count()==0 and web.locator('.info a').is_hidden()
+        assert 'https://' not in web.locator('summary').inner_text()
+        web.locator('summary').click()
+        settle_folds(page)
+        link=web.get_by_role('link',name='Webイベントを開く')
+        assert link.get_attribute('href')=='https://dummy-festival-2033.arknights.jp/'
+        assert link.get_attribute('rel')=='noopener noreferrer' and link.get_attribute('target')=='_blank'
+        assert page.evaluate("!performance.getEntriesByType('resource').some(r=>r.name.includes('arknights.jp'))")
+        web.locator('summary').click()
+        settle_folds(page)
         future=cards.nth(2)
         assert future.locator('time').inner_text()=='01/01 00:00開始'
         assert future.locator('summary span').inner_text().startswith('開始まで')
@@ -2051,6 +2063,13 @@ def check_events(browser,html):
         assert cards.count()==1 and cards.first.locator('progress').evaluate('p=>p.position>0')
         page.evaluate("window.now=Date.parse('2033-01-17T00:00:00+09:00');expireBars()")
         assert group.is_hidden()
+        for url in ['http://fake.arknights.jp/', 'https://fake.arknights.jp.example.test/', 'https://fake.arknights.jp@evil.example/']:
+            page.evaluate('''([data,webUrl])=>{
+                data.events={items:[{name:'架空（Webイベント）',webUrl,start:'2033-01-01T00:00:00Z',
+                    end:'2033-01-31T00:00:00Z',updated:'2033-01-01T00:00:00Z'}]};
+                showDashboard(data);
+            }''',[fixture,url])
+            assert page.locator('#events details').count()==1 and not page.locator('#events a').count()
         page.evaluate('data=>showDashboard({...data,events:null})',fixture)
         assert '取得できません' in page.locator('#events').inner_text() and page.locator('#tasks h3').count()>0
         page.evaluate('data=>showDashboard({...data,events:{items:[]}})',fixture)

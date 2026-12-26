@@ -305,7 +305,9 @@ function eventSection(events) {
     for (const [label,value] of [['開始',start],['終了',end],['更新',Date.parse(event.updated)]]) {
       info.append(element('div',label+'　'+dateFormatter.format(value)+' JST'));
     }
-    const link=event.newsUrl ? externalLink({url:event.newsUrl,label:'公式告知を見る'}) :
+    const web=typeof event.webUrl==='string' && /^https:\/\/(?!www\.)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.arknights\.jp(?:\/[^\s\\?#]*)?$/i.test(event.webUrl);
+    const link=web ? externalLink({url:event.webUrl,label:'Webイベントを開く'}) :
+      event.newsUrl ? externalLink({url:event.newsUrl,label:'公式告知を見る'}) :
       event.url && externalLink({url:event.url,label:'カレンダーで詳細を見る'});
     if (link) {
       const links=element('div');
