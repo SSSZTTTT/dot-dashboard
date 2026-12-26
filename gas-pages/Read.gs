@@ -8,7 +8,7 @@ function sheetConfig_(properties) {
 }
 
 // Owner-only snapshot from Dot. IDs stay on the server for deduplication.
-function readEvents_(id) {
+function readEvents_(id, now = Date.now()) {
   if (!/^[\w-]{10,}$/.test(id)) throw Error('Event source');
   const [header,...rows] = Sheets.Spreadsheets.Values.get(id, "'開催イベント'!A1:F", {
     valueRenderOption:'UNFORMATTED_VALUE'
@@ -33,8 +33,18 @@ function readEvents_(id) {
     if (/^https:\/\/(?!www\.)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.arknights\.jp(?:\/[^\s\\?#]*)?$/i.test(url)) event.webUrl=url;
     byId.set(key,event);
   }
-  const items=[...byId.values()].filter(row=>Date.parse(row.end)>Date.now());
+  const items=[...byId.values()].filter(row=>Date.parse(row.end)>now);
   return {items,incomplete};
+}
+
+// UTC-shifted text for JST calendar fields only, never an absolute timestamp.
+function jstIso_(now) {
+  return new Date(now + 9 * 3600000).toISOString();
+}
+
+function dashboardLog_(code) {
+  // Callers supply fixed identifiers only. Never include exception text or row data.
+  try { console.error(code); } catch (_) {}
 }
 
 function taskTime_(raw) {
@@ -51,7 +61,14 @@ function taskTime_(raw) {
 
 function taskText_(value) {
   return String(value ?? '').trim()
-    .replace(/https?:\/\/\S+|[\w.+-]+@[\w.-]+|[A-Za-z0-9_-]{30,}|(?:\d[ -]?){8,}/gi, '（非表示）');
+    .replace(/https?:\/\/\S+|[\w.+-]+@[\w.-]+|[A-Za-z0-9_-]{30,}|(?:\d[ -]?){8,}/gi, (match, offset, text) => {
+      // Keep the entire numeric run masked unless it is just a valid calendar date.
+      const date = match.trimEnd();
+      if (/^\d{4}-\d{2}-\d{2}$/.test(date) &&
+          !/[\w+-]/.test(text[offset-1] || '') && !/[\w+-]/.test(text[offset+date.length] || '') &&
+          taskTime_(date + ' 00:00')) return match;
+      return '（非表示）';
+    });
 }
 
 function taskState_(label) {
@@ -313,7 +330,7 @@ function attachMemos_(tasks, rows, now, byId) {
 }
 
 // Only the private link table can select a source. No URL is fetched as a web request.
-function attachLinks_(tasks, rows, byId) {
+function attachLinks_(tasks, rows, byId, now = Date.now()) {
   if (!['タスク名','表示名','URL','順番','集計'].every((v,i) => rows?.[0]?.[i] === v)) return;
   const lookup = taskLookup_(tasks, byId);
   const links = [];
@@ -344,8 +361,7 @@ function attachLinks_(tasks, rows, byId) {
       majorDimension: 'ROWS', valueRenderOption: 'UNFORMATTED_VALUE', dateTimeRenderOption: 'SERIAL_NUMBER'
     });
     const [period, check, headings, history] = result.valueRanges;
-    const now = Date.now();
-    const today = new Date(now + 9 * 3600000).toISOString().slice(0,10);
+    const today = jstIso_(now).slice(0,10);
     const stamp = /^最終確認：(\d{4}-\d\d-\d\d)(?: (\d\d:\d\d))?$/.exec(check.values?.[0]?.[0]);
     const checkedAt = stamp && taskTime_(stamp[1] + ' ' + (stamp[2] || '00:00'));
     const verified = checkedAt && Date.parse(checkedAt) <= now && stamp[1];
@@ -374,6 +390,7 @@ function attachLinks_(tasks, rows, byId) {
     }
     task.monthly = [...months.values()].sort((a,b) => b.month.localeCompare(a.month));
   } catch (_) {
+    dashboardLog_('BILLING_READ_FAILED');
     // Preserve links and let the card report the missing summary.
   }
 }
@@ -403,7 +420,7 @@ function attachMonthlyResults_(tasks, rows, now = Date.now(), shoppingId = '') {
       rows[1]?.[1] !== '報告額（円）' || rows[1]?.[2] !== '集計状態') return;
   const matches = tasks.filter(t => t.title === rows[0][1]);
   if (matches.length !== 1 || matches[0].monthly) return;
-  const first = new Date(now + 9 * 3600000).toISOString().slice(0,7) + '-01T00:00:00Z';
+  const first = jstIso_(now).slice(0,7) + '-01T00:00:00Z';
   const last = new Date(Date.parse(first) - 86400000).toISOString().slice(0,7);
   const results = new Map();
   for (const [period, raw, state] of rows.slice(2)) {
@@ -440,6 +457,7 @@ function attachMonthlyResults_(tasks, rows, now = Date.now(), shoppingId = '') {
         }
       }
     } catch (_) {
+      dashboardLog_('SHOPPING_READ_FAILED');
       // Keep the original monthly reports when the optional summary is unavailable.
     }
   }
@@ -511,7 +529,7 @@ function shoppingMonths_(amounts, reports, current) {
 
 // A separate HMAC domain prevents guessing small amounts from browser storage.
 function comparisonFields_(tasks, milestones, hasLinks, now, secret) {
-  const month = new Date(now + 9 * 3600000).toISOString().slice(0,7);
+  const month = jstIso_(now).slice(0,7);
   for (const task of tasks) {
     if (!task.key) continue;
     const digest = (...values) => signPagesValue_(['dashboard-compare-v1',task.key,...values], {secret});
@@ -543,7 +561,7 @@ function activeTaskCount_(cell) {
   return match ? Number(match[1]) : null;
 }
 
-function readDashboard_({sheetId, ranges, shoppingId}, secret) {
+function readDashboard_({sheetId, ranges, shoppingId}, secret, now = Date.now()) {
   const expected = [['状態'], ['タスク名', '実行時刻・頻度', '次回実行予定（JST）', '最終起動記録（JST）'],
     ['直近実行結果'], ['結果確認日時（JST）']];
   const fetchRows = extra => Sheets.Spreadsheets.Values.batchGet(sheetId, {
@@ -570,7 +588,10 @@ function readDashboard_({sheetId, ranges, shoppingId}, secret) {
   if (!reflectedAt || count === null) throw new Error('Missing snapshot');
   const groups = result.valueRanges.slice(0, expected.length).map((part, i) => {
     const values = part.values || [];
-    if (!expected[i].every((key, j) => values[0]?.[j] === key)) throw new Error('Unexpected header');
+    if (!expected[i].every((key, j) => values[0]?.[j] === key)) {
+      dashboardLog_('TASK_HEADER_INVALID');
+      throw new Error('Unexpected header');
+    }
     return values;
   });
   const tasks = [];
@@ -602,7 +623,10 @@ function readDashboard_({sheetId, ranges, shoppingId}, secret) {
     const id = String(idRows[i]?.[0] ?? '').trim();
     if (id) byId.set(id, byId.has(id) ? null : tasks[tasks.length - 1]);
   }
-  if (tasks.length + regularSkipped !== count) throw new Error('Incomplete list');
+  if (tasks.length + regularSkipped !== count) {
+    dashboardLog_('TASK_COUNT_MISMATCH');
+    throw new Error('Incomplete list');
+  }
   for (const [id, task] of byId) {
     if (task) task.key = cardKey_(id);
   }
@@ -613,12 +637,12 @@ function readDashboard_({sheetId, ranges, shoppingId}, secret) {
   completed.sort((a, b) => b.progress.completedAt.localeCompare(a.progress.completedAt));
   attachCardOrder_([...tasks, ...completed], result.valueRanges[expected.length + 3]?.values, byId);
   const linkRows = result.valueRanges[expected.length + 4]?.values;
-  attachLinks_([...tasks, ...completed], linkRows, byId);
-  attachMonthlyResults_(tasks, result.valueRanges[expected.length + 5]?.values, Date.now(), shoppingId);
-  const memos = attachMemos_(tasks, result.valueRanges[expected.length + 6]?.values, Date.now(), byId);
+  attachLinks_([...tasks, ...completed], linkRows, byId, now);
+  attachMonthlyResults_(tasks, result.valueRanges[expected.length + 5]?.values, now, shoppingId);
+  const memos = attachMemos_(tasks, result.valueRanges[expected.length + 6]?.values, now, byId);
   const hasLinks = ['タスク名','表示名','URL','順番','集計'].every((v,i) => linkRows?.[0]?.[i] === v);
-  if (secret) comparisonFields_(tasks, progressComplete ? milestones : new Map(), hasLinks, Date.now(), secret);
+  if (secret) comparisonFields_(tasks, progressComplete ? milestones : new Map(), hasLinks, now, secret);
   tasks.sort((a, b) => Number(b.review) - Number(a.review) ||
     (Date.parse(a.nextAt) || Infinity) - (Date.parse(b.nextAt) || Infinity));
-  return {tasks, completed, memos, reflectedAt, regularSkipped, fetchedAt: new Date().toISOString(), progressComplete};
+  return {tasks, completed, memos, reflectedAt, regularSkipped, fetchedAt: new Date(now).toISOString(), progressComplete};
 }

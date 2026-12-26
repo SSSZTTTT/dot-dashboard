@@ -1072,3 +1072,109 @@ test('22 JST digest selects explicit same-day reminders once, independent of def
   for (const key of first.keys()) sent.add(key);
   assert.equal(candidates(rows).size,0);
 });
+
+function stageContext(globals={}) {
+  const ctx = vm.createContext(globals);
+  for (const name of ['Read.gs','Code.gs']) {
+    vm.runInContext(readFileSync(new URL('../gas-pages/'+name,import.meta.url),'utf8'),ctx);
+  }
+  return ctx;
+}
+
+test('Only isolated valid calendar dates survive numeric masking, including shop totals',()=>{
+  const ctx=stageContext();
+  for (const value of ['2026-12-26','記録 2028-02-29 更新','期限（2026-12-26）']) {
+    assert.equal(ctx.taskText_(value),value);
+  }
+  for (const value of ['2026-02-29','2026-04-31','20261226','012-345-6789','2026-12-26-1234',
+    '1234 2026-12-26','2026-12-26 1234','https://example.test/2026-12-26']) {
+    assert.equal(ctx.taskText_(value),'（非表示）');
+  }
+  assert.equal(ctx.taskText_('id2026-12-26'),'id（非表示）');
+  const entry={gross:100,total:100};
+  ctx.attachShopTotals_(new Map([['2026-12',entry]]),[['対象月','ショップ'],['2026-12','店 2026-12-26']],
+    [['差引後の集計額（円）'],[100]]);
+  assert.equal(entry.sites[0].name,'店 2026-12-26');
+});
+
+test('One JST instant drives task summaries, memos, comparisons and events across midnight',()=>{
+  const start=Date.parse('2032-02-29T14:59:59.999Z');
+  let clock=start;
+  const ctx=stageContext({Date:class extends Date {static now(){return clock++;}}});
+  const observed=[];
+  const ranges=[['状態'],['タスク名','実行時刻・頻度','次回実行予定（JST）','最終起動記録（JST）'],
+    ['直近実行結果'],['結果確認日時（JST）']];
+  ctx.Sheets={Spreadsheets:{Values:{batchGet:()=>({valueRanges:[
+    ...ranges.map(row=>({values:[row]})),{values:[['2032-02-29 23:58 JST'],['稼働中 0件']]},
+    ...Array.from({length:7},()=>({values:[]}))]})}}};
+  for (const [fn,index] of [['attachLinks_',3],['attachMonthlyResults_',2],['attachMemos_',2],
+    ['comparisonFields_',3],['readEvents_',1]]) {
+    ctx[fn]=(...args)=>{observed.push(args[index]);return [];};
+  }
+  ctx.personalRows_=()=>[];
+  ctx.attachReceipts_=()=>{};
+  ctx.pinState_=()=>({});
+  const result=ctx.dashboardWithPins_({sheet:{ranges:[]},secret:'dummy'});
+  assert.equal(result.fetchedAt,new Date(start).toISOString());
+  assert.deepEqual(observed,[start,start,start,start,start]);
+  assert.equal(ctx.jstIso_(start).slice(0,10),'2032-02-29');
+  assert.equal(ctx.jstIso_(start+1).slice(0,10),'2032-03-01');
+});
+
+test('Diagnostic codes do not log exception text or data, or change partial responses',()=>{
+  const logs=[];
+  const ctx=stageContext({console:{error:(...args)=>logs.push(args)}});
+  const fail=()=>{throw Error('private mock row')};
+  for(const fn of ['readDashboard_','personalRows_','pinState_','readEvents_'])ctx[fn]=fail;
+  const data=ctx.dashboardWithPins_({sheet:{}});
+  assert.equal(data.tasks,null);
+  assert.equal(data.personal,null);
+  assert.throws(()=>ctx.waitForDashboardLock_({waitLock:fail}));
+  assert.deepEqual(logs,[['TASK_READ_FAILED'],['PERSONAL_READ_FAILED'],['PINS_READ_FAILED'],
+    ['EVENTS_READ_FAILED'],['LOCK_TIMEOUT']]);
+});
+
+test('Pending saves recover lost replies without replay, never cover a conflicting row or delete a newer draft',()=>{
+  for(const revision of ['0','1']) for(const mode of ['lost','read-failed','conflict','unchanged','new-draft']){
+    const key='DOT_PERSONAL_V1_mock';
+    const draft={id:'mock',revision,title:'架空',memo:'移行前',state:'要対応',previous:'要対応',due:'',progressAt:''};
+    let prop=JSON.stringify(draft),writes=0,failRead=false;
+    const row=['mock','架空','要対応','元','1','','',''];
+    const config={sheet:{sheetId:'synthetic'},props:{
+      getProperties:()=>prop?{[key]:prop}:{},getProperty:()=>prop,
+      setProperty:(k,v)=>{assert.equal(k,key);prop=v;},deleteProperty:k=>{assert.equal(k,key);prop=null;}
+    }};
+    const ctx=stageContext({Sheets:{Spreadsheets:{Values:{
+      get(id,range){
+        if(failRead){failRead=false;throw Error('read');}
+        if(range.endsWith('A2:H2'))return {values:[row.slice()]};
+        return {values:[['タスクID','タイトル','状態','メモ','版','完了前の状態','期限','最終進捗'],row.slice()]};
+      },
+      update(body){
+        writes++;
+        if(mode==='unchanged')throw Error('before commit');
+        body.values[0].forEach((v,i)=>{if(v!==null)row[i+2]=v;});
+        if(mode==='lost')throw Error('after commit');
+        if(mode==='read-failed')failRead=true;
+        if(mode==='conflict')row[3]='競合後';
+        if(mode==='new-draft')prop=JSON.stringify({...draft,memo:'別の編集'});
+      }
+    }}}});
+    ctx.cardKey_=id=>JSON.stringify(id);
+    ctx.signPagesValue_=()=> 'version';
+    ctx.Utilities={computeDigest:()=>[],DigestAlgorithm:{},Charset:{}};
+    const result=ctx.savePersonal_(config,{id:'mock',version:'version',title:'架空',memo:'更新後',state:'要対応',due:''});
+    assert.equal(writes,1);
+    const visible=ctx.personalRows_(config)[0];
+    assert.ok(!('migrationBase' in visible));
+    if(mode==='lost'||mode==='read-failed'){
+      assert.ok(result.ok);
+      assert.equal(prop,null);
+      assert.equal(visible.memo,'更新後');
+    }else{
+      assert.equal(result.code,'STALE');
+      assert.equal(JSON.parse(prop).memo,mode==='new-draft'?'別の編集':'移行前');
+      if(mode!=='new-draft')assert.equal(visible.memo,mode==='conflict'?'競合後':'移行前');
+    }
+  }
+});

@@ -22,6 +22,7 @@ function doPost(event) {
   try {
     result = pagesDispatch_(input, config);
   } catch (_) {
+    dashboardLog_(input.action === 'savePersonal' ? 'PERSONAL_SAVE_FAILED' : 'DISPATCH_FAILED');
     result = {ok: false, code: 'READ_FAILED'};
   }
   const message = JSON.stringify({type: 'DOT_DASHBOARD_REPLY', nonce: input.nonce, result})
@@ -123,9 +124,17 @@ function liveReceipts_(props, now) {
   }
   return {live,dirty:Object.keys(live).length !== Object.keys(saved).length};
 }
+function waitForDashboardLock_(lock) {
+  try { lock.waitLock(5000); }
+  catch (error) {
+    dashboardLog_('LOCK_TIMEOUT');
+    throw error;
+  }
+}
+
 function attachReceipts_(data,config) {
   const lock = LockService.getScriptLock();
-  lock.waitLock(5000);
+  waitForDashboardLock_(lock);
   let live;
   try {
     const state = liveReceipts_(config.props,Date.now());
@@ -177,11 +186,13 @@ function acknowledgeChanges_(input,config) {
 }
 
 function dashboardWithPins_(config) {
+  const now = Date.now();
   let data;
   try {
-    data = readDashboard_(config.sheet, config.secret);
+    data = readDashboard_(config.sheet, config.secret, now);
   } catch (_) {
-    data = {tasks:null, fetchedAt:new Date().toISOString()};
+    dashboardLog_('TASK_READ_FAILED');
+    data = {tasks:null, fetchedAt:new Date(now).toISOString()};
   }
   try {
     const report = {};
@@ -193,21 +204,25 @@ function dashboardWithPins_(config) {
     data.personalSync = true;
     data.personalTitleEdit = true;
   } catch (_) {
+    dashboardLog_('PERSONAL_READ_FAILED');
     data.personal = null;
   }
   try {
     if (data.tasks) attachReceipts_(data,config);
   } catch (_) {
+    dashboardLog_('RECEIPTS_READ_FAILED');
     data.receipts = null;
   }
   try {
     data.pins = pinState_(config.props);
   } catch (_) {
+    dashboardLog_('PINS_READ_FAILED');
     data.pins = null;
   }
   try {
-    data.events = readEvents_(config.sheet.sheetId);
+    data.events = readEvents_(config.sheet.sheetId, now);
   } catch (_) {
+    dashboardLog_('EVENTS_READ_FAILED');
     data.events = null;
   }
   return data;
@@ -260,7 +275,7 @@ function updatePagesSession_(config, action, token, onValid) {
   const hash = signPagesValue_(['dot-pages-session-v1', token, config.origin,
     config.clientId, config.owner, config.subject, config.sheet.sheetId, config.sheet.ranges], config);
   const lock = LockService.getScriptLock();
-  lock.waitLock(5000);
+  waitForDashboardLock_(lock);
   try {
     const now = Date.now();
     const sessions = loadPagesSessions_(config.props).filter(session =>
@@ -377,8 +392,10 @@ function personalRows_(config, locations = new Map(), report, schema) {
     "'自分のタスク'!A1:P",{valueRenderOption:'FORMATTED_VALUE'}).values;
   const hasCheck = header[8] === '次に確認する日';
   const options = hasCheck && header.slice(9,16).join('|') === '通知指定|通知日|種類|金額（円）|手続きURL|再表示指定|再表示日';
-  if (header.slice(0,8).join('|') !== 'タスクID|タイトル|状態|メモ|版|完了前の状態|期限|最終進捗')
+  if (header.slice(0,8).join('|') !== 'タスクID|タイトル|状態|メモ|版|完了前の状態|期限|最終進捗') {
+    dashboardLog_('PERSONAL_HEADER_INVALID');
     throw new Error('Header');
+  }
   if (schema) schema.options = options;
   if (report) Object.assign(report,{hasCheck,options,skipped:0});
   const entries = new Map(), ids = new Set(), duplicates = new Set();
@@ -412,12 +429,15 @@ function personalRows_(config, locations = new Map(), report, schema) {
   for (const key of Object.keys(props)) {
     if (!key.startsWith(PERSONAL_PREFIX_)) continue;
     accept(()=>{
-      const task = JSON.parse(props[key]);
+      const {migrationBase, ...task} = JSON.parse(props[key]);
       if (key !== PERSONAL_PREFIX_ + task.id || !validDue_(task.checkOn ?? '')) throw new Error('Invalid overlay');
       personalFields_(task.title,task.state,task.memo,task.previous);
       const base = entries.get(task.id);
+      // An interrupted migration must not shadow a different or newer sheet row.
+      if (migrationBase && (!base || migrationBase !== migrationKey_(locations.get(task.id).row))) return;
       if (!ids.has(task.id) && task.revision === '0') entries.set(task.id,{due:'',progressAt:'',...task,localOnly:true});
       if (base && (base.revision === task.revision || task.revision === '0')) {
+        locations.get(task.id).overlay = props[key];
         entries.set(task.id,{...base,...task,revision:base.revision,pending:true});
       }
     });
@@ -457,6 +477,10 @@ function personalSheetUpdate_(location,prior,task,progressed,checkOn) {
   };
 }
 
+function migrationKey_(row) {
+  return cardKey_('personal-migration:' + JSON.stringify(row));
+}
+
 function savePersonal_(config,input) {
   const locations = new Map();
   const schema = {};
@@ -470,7 +494,7 @@ function savePersonal_(config,input) {
   const previous = prior?.state === '完了' ? prior.previous : prior?.state;
   const fields = personalFields_(input.title,input.state,input.memo,previous);
   const progressed = !!prior && (fields.state !== prior.state || fields.memo !== prior.memo);
-  const progressAt = progressed ? new Date(Date.now()+9*3600000).toISOString().slice(0,16).replace('T',' ') :
+  const progressAt = progressed ? jstIso_(Date.now()).slice(0,16).replace('T',' ') :
     prior?.progressAt || '';
   const task = {id,revision:prior?.revision || '0',...fields,due:input.due,progressAt};
   const location = locations.get(id);
@@ -505,18 +529,40 @@ function savePersonal_(config,input) {
   if (prior.pending && prior.title !== row[1].trim()) return {ok:false,code:'TITLE_CONFLICT'};
   const {next,version,values,readRange,writeRange} =
     personalSheetUpdate_(location,prior,task,progressed,input.checkOn);
+  const key = PERSONAL_PREFIX_ + id;
+  let bound;
+  if (prior.pending) {
+    // A lost reply can mean the update committed. Only reuse the original overlay
+    // while the sheet still contains exactly the row we started with.
+    if (config.props.getProperty(key) !== location.overlay) return stale;
+    bound = JSON.stringify({...JSON.parse(location.overlay),migrationBase:migrationKey_(row)});
+    config.props.setProperty(key,bound);
+  }
   // Re-check identity, version and all fields immediately before writing. Null leaves a cell untouched.
   const latest = Sheets.Spreadsheets.Values.get(config.sheet.sheetId,readRange,
     {valueRenderOption:'FORMATTED_VALUE'}).values?.[0];
   if (JSON.stringify(latest)!==JSON.stringify(row)) return stale;
-  Sheets.Spreadsheets.Values.update({values:[values]},config.sheet.sheetId,
-    writeRange,{valueInputOption:'RAW'});
   const confirmed = new Map();
-  let personal = personalRows_(config,confirmed);
+  let personal;
+  try {
+    Sheets.Spreadsheets.Values.update({values:[values]},config.sheet.sheetId,
+      writeRange,{valueInputOption:'RAW'});
+    personal = personalRows_(config,confirmed);
+  } catch (error) {
+    if (!prior.pending) throw error;
+    // One read-only recovery attempt. Never retry the write.
+    dashboardLog_('MIGRATION_VERIFY_RETRY');
+    confirmed.clear();
+    personal = personalRows_(config,confirmed);
+  }
   const saved = confirmed.get(id)?.row;
-  if (!saved || !next.every((value,i)=>value === (saved[i] ?? ''))) return stale;
+  if (!saved || !next.every((value,i)=>value === (saved[i] ?? ''))) {
+    dashboardLog_('SAVE_VERIFY_FAILED');
+    return stale;
+  }
   if (prior.pending) {
-    config.props.deleteProperty(PERSONAL_PREFIX_ + id);
+    if (config.props.getProperty(key) !== bound) return stale;
+    config.props.deleteProperty(key);
     personal = personalRows_(config);
     if (!personal.some(r=>r.id===id && r.revision===version && !r.pending)) return stale;
   }
