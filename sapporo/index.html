@@ -1,0 +1,905 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<meta name="theme-color" content="#102d49">
+<title>札幌・小樽・空港沿線｜まち歩きマップ</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="anonymous">
+<script defer src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin="anonymous"></script>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:light;--ink:#102d49;--muted:#486278;--line:#d1dfeb;--sky:#eef5fa;--blue:#1e5c9b;--food:#9b422b;--stay:#6f457d}
+body{margin:0;background:var(--sky);color:var(--ink);font:16px/1.5 system-ui,-apple-system,sans-serif}
+header{background:#102d49;color:#fff}
+.wrap{width:min(1100px,100%);padding:0 16px;margin:auto}
+.hero{padding:18px 0 21px;display:grid;gap:5px}
+.hero a{color:#c7e6ff;width:fit-content;font-size:.875rem}
+.hero h1{font-size:clamp(1rem,4.8vw,1.375rem);line-height:1.3;margin:4px 0}
+.bar{display:flex;gap:6px;flex-wrap:wrap;align-items:center;padding:12px 0}
+button{font:inherit;color:inherit;cursor:pointer}
+.bar button,.reset{font-size:.92rem;font-weight:650;padding:8px 13px;min-height:44px;border:1px solid var(--line);border-radius:100px;background:#fff}
+.bar [aria-pressed="true"]{color:#fff;background:var(--ink);border-color:var(--ink)}
+.count{font-size:.875rem;color:var(--muted);margin-left:auto}
+.grid{display:grid;gap:14px}
+.mapbox{position:relative;background:#e2edf4;border:1px solid var(--line);border-radius:16px;overflow:hidden;isolation:isolate}
+#map{height:clamp(270px,44dvh,450px);z-index:0}
+.map-actions{position:absolute;z-index:500;top:9px;right:9px;display:flex;gap:6px}
+.map-actions button{border-radius:8px;box-shadow:0 2px 6px #102d4930}
+#locate{background:var(--blue);color:white;display:flex;align-items:center;gap:5px}
+#location-status{margin:0;padding:8px 12px;font-size:.875rem;background:white}
+#location-status:empty{display:none}
+#map-help{position:absolute;pointer-events:none;bottom:22px;right:12px;z-index:400;background:#fff;color:var(--muted);font-size:.875rem;border-radius:7px;padding:4px 8px;margin:0}
+.list{display:grid;gap:8px;align-content:start}
+.sort{display:flex;align-items:center;justify-content:space-between;font-size:.92rem;color:var(--muted)}
+.sort select{font:inherit;font-weight:650;color:var(--ink);background:white;border:1px solid var(--line);border-radius:10px;padding:0 12px;min-height:44px}
+.distance{color:#175b9d;font-size:.9rem;font-weight:700}
+.distance:not(:empty){display:block;margin-bottom:4px}
+.card{background:white;border:1px solid var(--line);border-radius:12px;padding:10px 12px;min-width:0}
+.card.active{border-color:#1e5c9b;box-shadow:inset 3px 0 #1e5c9b}
+.place-heading{margin:0;font-size:1rem}
+.place{border:0;background:none;text-align:left;font-weight:720;padding:0;display:flex;gap:8px;align-items:center;min-height:44px;width:100%}
+.address{margin:0;color:var(--muted);font-size:.92rem}
+.access{margin:4px 0;color:var(--ink);font-size:.875rem;font-weight:650}
+.actions{display:flex;gap:12px;flex-wrap:wrap}
+.actions a{display:inline-flex;align-items:center;min-height:44px;font-size:.92rem;color:#194d80;font-weight:650}
+.badge,.pin{display:grid;place-items:center;flex-shrink:0;background:var(--blue);color:#fff;border-radius:50%;font-size:.875rem;font-weight:750;width:27px;height:27px}
+.food{background:var(--food)} .stay{background:var(--stay)}
+.leaflet-marker-icon.pin{display:grid;border:2px solid #fff;box-shadow:0 2px 6px #102d4975}
+.station{background:var(--route);border:2px solid white;border-radius:50%;box-shadow:0 1px 4px #102d4975}
+.station span{position:absolute;left:50%;transform:translateX(-50%);bottom:17px;background:white;border:2px solid var(--route);border-radius:7px;padding:3px 6px;white-space:nowrap;color:var(--ink);font:bold 13px/1.3 system-ui;box-shadow:0 1px 5px #102d4930}
+.station.south span{bottom:auto;top:17px}
+.station.overview-sc02 span{transform:translateX(-85%)}
+.station b{background:var(--route);color:white;border-radius:4px;padding:1px 4px;margin-right:4px}
+#station-detail{background:white;padding:10px 12px;font-size:.92rem}
+#station-detail p{margin:3px 0}
+.leaflet-popup-content{font-size:.95rem}
+.leaflet-popup-content p{margin:4px 0}
+.leaflet-container a{color:#174c80}
+:focus-visible{outline:3px solid #1867c0;outline-offset:2px}
+[hidden]{display:none!important}
+footer{margin:17px 0 28px;color:var(--muted);font-size:.875rem}
+@media(min-width:770px){.grid{grid-template-columns:minmax(0,1.55fr) minmax(0,1fr);align-items:start}.mapbox{position:sticky;top:12px}#map{height:clamp(400px,68dvh,660px)}}
+.areas{display:flex;gap:4px;margin-top:12px;background:#dbe8f2;padding:4px;border-radius:14px}
+.areas button{flex:1;border:none;min-height:44px;border-radius:11px;background:transparent;font-weight:700}
+.areas button[aria-pressed=true]{background:var(--ink);color:white}
+.sight{background:#126858}
+.areas button{padding-inline:3px}
+.route-note{font-size:.875rem;margin:10px 0 0;color:var(--muted)}
+.pin.group{border-radius:18px;background:var(--ink);font-size:13px}
+.group-choice{display:flex;align-items:center;gap:8px;background:white;border:0;text-align:left;width:100%;min-height:44px;padding:6px 0}
+.group-choice+.group-choice{border-top:1px solid var(--line)}
+</style>
+</head>
+<body>
+<header><div class="wrap"><div class="hero">
+<a href="../">Dot ダッシュボード</a>
+<h1>札幌・小樽・空港沿線マップ</h1>
+</div></div></header>
+<main class="wrap">
+<div class="areas" role="group" aria-label="エリア切り替え">
+<button type="button" data-area="sapporo" aria-pressed="true">札幌</button>
+<button type="button" data-area="otaru" aria-pressed="false">小樽</button>
+<button type="button" data-area="airport" aria-pressed="false">空港沿線</button>
+</div>
+<p class="route-note" id="airport-note" hidden>新千歳空港から札幌方面へ。特別快速は千歳・北広島を通過します。<a href="https://www.jrhokkaido.co.jp/airport/" target="_blank" rel="noopener noreferrer">JR停車駅</a> ／ <a href="https://www.hkdballpark.com/access/bus/" target="_blank" rel="noopener noreferrer">Fビレッジ行きバス</a><br>番号がまとまったピンを押すと行き先を選べます。球場内の施設は共通の位置を示します。</p>
+<div class="bar" role="group" aria-label="スポットの種類">
+<button type="button" data-filter="all" aria-pressed="true">すべて</button>
+<button type="button" data-filter="event" aria-pressed="false">会場</button>
+<button type="button" data-filter="food" aria-pressed="false">食事</button>
+<button type="button" data-filter="stay" aria-pressed="false">宿</button>
+<button type="button" data-filter="sight" hidden aria-pressed="false">観光</button>
+<output class="count" id="count" aria-live="polite"></output>
+</div>
+<div class="grid">
+<section class="mapbox" aria-label="スポット地図">
+<div id="map" role="region" aria-label="札幌の地図"></div>
+<div class="map-actions" hidden>
+<button class="reset" id="locate" type="button">
+<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3" fill="currentColor"/><path d="M12 0v4m0 16v4M0 12h4m16 0h4"/></svg>
+現在地</button>
+<button class="reset" id="reset" type="button">全体に戻す</button>
+</div>
+<p id="location-status" role="status"></p>
+<div id="station-detail" hidden></div>
+<p id="map-help">地図が表示されない場合は一覧から開けます。</p>
+</section>
+<section class="list" id="list" aria-label="行き先一覧">
+<label class="sort" hidden>並び順
+<select id="sort"><option value="original">元の順</option><option value="nearest">近い順</option></select>
+</label>
+</section>
+</div>
+<noscript>地図と一覧の表示には JavaScript が必要です。<a href="https://www.snowfes.com/" target="_blank" rel="noopener noreferrer">雪まつり公式サイト</a>から会場情報を確認できます。</noscript>
+<footer>ピンは施設の位置や会場の目印です。最新の開催内容・営業時間は各公式サイトでご確認ください。徒歩時間は目安です。積雪・凍結時は余裕を持って移動してください。<br>駅の位置は中山圭太郎「<a href="https://linkdata.org/work/rdf1s3674i/Sapporo_Municipal_Subway.html">札幌市営地下鉄の駅</a>」から抜粋（<a href="https://creativecommons.org/licenses/by-sa/3.0/deed.ja">CC BY-SA 3.0</a>）。</footer>
+</main>
+<script>
+document.addEventListener('DOMContentLoaded',()=>{
+  // All places are public. Do not add reservation details or a personal itinerary.
+  const stops={
+    SC02:["西8丁目",43.058134,141.346208],
+    SC05:["西線6条",43.051500,141.335111],
+    SC11:["電車事業所前",43.030611,141.337694],
+    SC21:["東本願寺前",43.051694,141.349528],
+    JR:["札幌駅",43.068564,141.350714]
+  };
+  const places=[
+  {
+    "id": "odori",
+    "kind": "event",
+    "name": "大通会場・4丁目 STV広場",
+    "address": "札幌市中央区大通西4丁目",
+    "point": [
+      43.060392,
+      141.351422
+    ],
+    "url": "https://www.snowfes.com/sites/odori/"
+  },
+  {
+    "id": "susukino",
+    "kind": "event",
+    "name": "すすきのアイスワールド（北側入口）",
+    "address": "札幌駅前通 南4条通〜南7条通",
+    "query": "すすきの交差点",
+    "point": [
+      43.05571,
+      141.35317
+    ],
+    "url": "https://www.snowfes.com/sites/susukino/"
+  },
+  {
+    "id": "hanamaru",
+    "kind": "food",
+    "name": "回転寿司 根室花まる ココノススキノ店",
+    "address": "札幌市中央区南4条西4丁目1-1 地下1階",
+    "point": [
+      43.055144,
+      141.352576
+    ],
+    "url": "https://www.sushi-hanamaru.com/store/details/cocono.html"
+  },
+  {
+    "id": "itadakimasu",
+    "exit": {"station":"すすきの駅","number":5,"point":[43.055245,141.353267],"meters":240},
+    "kind": "food",
+    "name": "ジンギスカン 羊飼いの店 いただきます。",
+    "address": "札幌市中央区南5条西5丁目1-6",
+    "point": [
+      43.05395794,
+      141.35200605
+    ],
+    "url": "https://xn--u8jf3af20ad.net/"
+  },
+  {
+    "id": "hotei",
+    "stop": "SC02",
+    "kind": "food",
+    "name": "中国料理 布袋 本店",
+    "address": "札幌市中央区南1条西9丁目5-1 札幌L19ビル1階",
+    "point": [
+      43.0579237,
+      141.343825
+    ],
+    "url": "https://zangihoteigroup.com/other1/"
+  },
+  {
+    "id": "tetsuya",
+    "stop": "SC05",
+    "kind": "food",
+    "name": "らーめんてつや 南7条本店",
+    "address": "札幌市中央区南7条西12丁目2-19",
+    "point": [
+      43.0504872,
+      141.3391197
+    ],
+    "url": "https://tetsuya-noodles.com/shop.php"
+  },
+  {
+    "id": "sumire-susukino",
+    "kind": "food",
+    "name": "すみれ すすきの店",
+    "address": "札幌市中央区南3条西3丁目9-2 ピクシスビル2階",
+    "point": [43.0563286, 141.3535699],
+    "url": "https://www.sumireya.com/main/mainshop/",
+    "access": "地下鉄 南北線｜すすきの駅1番出口から徒歩約1分。11:00〜24:00、年中無休"
+  },
+  {
+    "id": "sumire-nakanoshima",
+    "kind": "food",
+    "name": "すみれ 中の島本店",
+    "address": "札幌市豊平区中の島2条4丁目7-28",
+    "point": [43.0326438, 141.3616467],
+    "url": "https://www.sumireya.com/main/mainshop/",
+    "station": ["N11","中の島駅",43.037489,141.361214],
+    "access": "地下鉄 南北線｜大通駅から4駅 → 中の島駅から徒歩約8〜10分。2月の平日は10:00〜18:00、水曜定休"
+  },
+  {
+    "id": "toguchi",
+    "exit": {"station":"すすきの駅","number":2,"point":[43.055758,141.352852],"meters":100},
+    "kind": "food",
+    "name": "らー麺とぐち すすきの本店",
+    "address": "札幌市中央区南4条西4丁目 MYプラザビル1階",
+    "point": [
+      43.05581,
+      141.35183
+    ],
+    "url": "https://toguchi-sapporo.com/free/susukino"
+  },
+  {
+    "id": "shingen",
+    "stop": "SC21",
+    "kind": "food",
+    "name": "らーめん信玄 南6条店",
+    "address": "札幌市中央区南6条西8丁目8-2",
+    "point": [
+      43.052155,
+      141.3474503
+    ],
+    "url": "https://www.susukino.gr.jp/tabe-dokoro/shop-detail.php?sid=86",
+    "label": "店舗案内"
+  },
+  {
+    "id": "gardens",
+    "kind": "stay",
+    "name": "ガーデンズキャビン",
+    "address": "札幌市中央区南1条西4丁目4-1",
+    "point": [
+      43.0586396,
+      141.35185944
+    ],
+    "url": "https://www.gardenscabin.com/"
+  },
+  {
+    "id": "hanamaru-minami25",
+    "stop": "SC11",
+    "kind": "food",
+    "name": "回転寿司 根室花まる 南25条店",
+    "address": "札幌市中央区南25条西14丁目1-11",
+    "point": [
+      43.0257828,
+      141.3398902
+    ],
+    "url": "https://www.sushi-hanamaru.com/store/details/s02.html",
+    "access": "市電｜電車事業所前（SC11）→ 徒歩約8〜10分・約600m",
+    "walkFrom": "札幌市電 電車事業所前"
+  },
+  {
+    "id": "toriton-toyohira",
+    "kind": "food",
+    "name": "回転寿し トリトン 豊平店",
+    "address": "札幌市豊平区豊平4条6丁目1-10",
+    "point": [
+      43.0506336,
+      141.3721361
+    ],
+    "url": "https://toriton-kita1.jp/shop/toyohira/",
+    "station": ["H10","学園前駅",43.047387,141.369032],
+    "access": "地下鉄 東豊線｜学園前駅 → 徒歩約5分"
+  },
+  {
+    "id": "ninja-honten",
+    "kind": "food",
+    "name": "薬膳スープカレー忍者 本店",
+    "address": "札幌市北区北22条西4丁目2-20",
+    "point": [
+      43.0884728,
+      141.3438065
+    ],
+    "url": "https://ninja22.owst.jp/map",
+    "station": ["N03","北24条駅",43.089764,141.344657],
+    "access": "地下鉄 南北線｜北24条駅 4番出口 → 徒歩約4分"
+  },
+  {
+    "id": "toriton-maruyama",
+    "kind": "food",
+    "name": "回転寿し トリトン 円山店",
+    "address": "札幌市中央区北4条西23丁目2-17",
+    "point": [
+      43.0624065,
+      141.3204304
+    ],
+    "url": "https://toriton-kita1.jp/shop/maruyama/",
+    "station": ["T05","西28丁目駅",43.060949,141.314501],
+    "access": "地下鉄 東西線｜大通駅から4駅 → 西28丁目駅から徒歩約5分"
+  },
+  {
+    "id": "toriton-hiragishi",
+    "kind": "food",
+    "name": "回転寿し トリトン 平岸店",
+    "address": "札幌市豊平区平岸2条15丁目",
+    "point": [
+      43.0243804,
+      141.3665081
+    ],
+    "url": "https://toriton-kita1.jp/shop/hiragishi/",
+    "station": ["N13","南平岸駅",43.026797,141.371297],
+    "access": "地下鉄 南北線｜すすきの駅から5駅 → 南平岸駅から徒歩約7分"
+  },
+  {
+    "id": "hanamaru-nango",
+    "kind": "food",
+    "name": "回転寿司 根室花まる 南郷店",
+    "address": "札幌市白石区南郷通19丁目南8-2",
+    "point": [
+      43.0292055,
+      141.4352306
+    ],
+    "url": "https://www.sushi-hanamaru.com/store/details/s04.html",
+    "station": ["T16","南郷18丁目駅",43.030321,141.435034],
+    "access": "地下鉄 東西線｜大通駅から7駅 → 南郷18丁目駅から徒歩約1分"
+  },
+  {
+    "id": "hanamaru-stellar",
+    "stop": "JR",
+    "kind": "food",
+    "name": "回転寿司 根室花まる JRタワーステラプレイス店",
+    "address": "札幌市中央区北5条西4丁目 ステラプレイス6F",
+    "point": [
+      43.0679281,
+      141.3501447
+    ],
+    "url": "https://www.sushi-hanamaru.com/store/details/s03.html",
+    "access": "徒歩｜JR札幌駅直結・ステラプレイス6F"
+  },
+  {
+    "id": "otaru-temiya",
+    "area": "otaru",
+    "kind": "sight",
+    "name": "旧国鉄手宮線跡（色内駅跡）",
+    "address": "小樽市色内1丁目",
+    "point": [
+      43.196694,
+      140.999694
+    ],
+    "url": "https://otaru.gr.jp/project/otarujishin-202306railway",
+    "access": "旧線路沿いの散策の目印。冬は現地の通行案内に従ってください。",
+    "query": "旧手宮線 色内駅跡"
+  },
+  {
+    "id": "otaru-canal",
+    "area": "otaru",
+    "kind": "sight",
+    "name": "小樽運河（浅草橋街園）",
+    "address": "小樽市港町・浅草橋",
+    "point": [
+      43.197892,
+      141.003103
+    ],
+    "url": "https://otaru.gr.jp/know_charm",
+    "access": "JR小樽駅から徒歩約10〜15分。運河と石造倉庫を見渡せる撮影スポット。",
+    "query": "浅草橋街園"
+  },
+  {
+    "id": "otaru-sakaimachi",
+    "area": "otaru",
+    "kind": "sight",
+    "name": "堺町通り（観光案内所）",
+    "address": "小樽市堺町6-11",
+    "point": [
+      43.191514,
+      141.006993
+    ],
+    "url": "https://otaru-sakaimachi.com/service/service_tic/",
+    "access": "商店街の散策やお土産探しに。ピンは観光案内所です。",
+    "query": "小樽堺町通り観光案内所"
+  },
+  {
+    "id": "otaru-kitaichi",
+    "area": "otaru",
+    "kind": "sight",
+    "name": "北一硝子 三号館・北一ホール",
+    "address": "小樽市堺町7-26",
+    "point": [
+      43.192287,
+      141.007131
+    ],
+    "url": "https://kitaichiglass.co.jp/kitaichihall/",
+    "access": "ガラス工芸と、石油ランプが灯る喫茶ホール。",
+    "query": "北一硝子 三号館"
+  },
+  {
+    "id": "otaru-orgel",
+    "area": "otaru",
+    "kind": "sight",
+    "name": "小樽オルゴール堂 本館",
+    "address": "小樽市住吉町4-1",
+    "point": [
+      43.190591,
+      141.007674
+    ],
+    "url": "https://www.otaru-orgel.co.jp/shop",
+    "access": "メルヘン交差点のそば。蒸気時計が目印。"
+  },
+  {
+    "id": "otaru-yukiakari",
+    "area": "otaru",
+    "kind": "event",
+    "name": "小樽雪あかりの路（運河会場）",
+    "address": "小樽市・中央橋付近",
+    "point": [
+      43.199994,
+      141.001769
+    ],
+    "url": "https://yukiakarinomichi.org/?p=3337",
+    "access": "2027年2月6日〜13日 17:00〜21:00。ピンは運河沿いの中央橋付近の目印です。",
+    "query": "小樽運河 中央橋"
+  },
+  {
+    "id": "airport-salmon",
+    "area": "airport",
+    "kind": "food",
+    "name": "道の駅 サーモンパーク千歳",
+    "address": "千歳市花園2丁目4-2",
+    "point": [
+      42.833847,
+      141.659069
+    ],
+    "url": "https://www.salmonpark.com/",
+    "access": "JR千歳駅から徒歩約15分。サーモンの海鮮丼や道産米のおにぎり。",
+    "station": [
+      "JR",
+      "千歳駅",
+      42.828257,
+      141.651856
+    ]
+  },
+  {
+    "id": "airport-chitose-aquarium",
+    "area": "airport",
+    "kind": "sight",
+    "name": "サケのふるさと 千歳水族館",
+    "address": "千歳市花園2丁目312",
+    "point": [
+      42.832827,
+      141.659117
+    ],
+    "url": "https://chitose-aq.jp/",
+    "access": "JR千歳駅から徒歩約15分。千歳川の中を観察できる水族館。2027年2月は10〜16時。",
+    "station": [
+      "JR",
+      "千歳駅",
+      42.828257,
+      141.651856
+    ]
+  },
+  {
+    "id": "airport-brewery",
+    "area": "airport",
+    "kind": "sight",
+    "name": "サッポロビール 北海道工場",
+    "address": "恵庭市戸磯542-1",
+    "point": [
+      42.864848,
+      141.604083
+    ],
+    "url": "https://www.sapporobeer.jp/brewery/hokkaido/kengaku/",
+    "access": "JRサッポロビール庭園駅から徒歩約10分。見学受付はヴァルハラ内。試飲を含む約60分のツアーは事前予約がおすすめ。",
+    "station": [
+      "JR",
+      "サッポロビール庭園駅",
+      42.867495,
+      141.6048
+    ]
+  },
+  {
+    "id": "airport-tonarie",
+    "area": "airport",
+    "kind": "sight",
+    "name": "トナリエ北広島",
+    "address": "北広島市栄町1丁目52",
+    "point": [
+      42.978885,
+      141.561849
+    ],
+    "url": "https://tonarie-kitahiroshima.jp/access/",
+    "access": "JR北広島駅西口からデッキで直結。1階にコインロッカー、2階に飲食店。",
+    "station": [
+      "JR",
+      "北広島駅",
+      42.978806,
+      141.563239
+    ]
+  },
+  {
+    "id": "airport-spice",
+    "area": "airport",
+    "kind": "food",
+    "name": "CRAZY SPICE トナリエ北広島店",
+    "address": "北広島市栄町1丁目52 トナリエ北広島 2F",
+    "point": [
+      42.978757,
+      141.562007
+    ],
+    "url": "https://tonarie-kitahiroshima.jp/floorguide-2f/",
+    "access": "JR北広島駅西口からデッキで直結。スープカレーの店。",
+    "station": [
+      "JR",
+      "北広島駅",
+      42.978806,
+      141.563239
+    ]
+  },
+  {
+    "id": "airport-nizaemon",
+    "area": "airport",
+    "kind": "food",
+    "name": "麺屋 仁左衛門",
+    "address": "北広島市栄町1丁目52 トナリエ北広島 2F",
+    "point": [
+      42.978844,
+      141.562189
+    ],
+    "url": "https://tonarie-kitahiroshima.jp/floorguide-2f/",
+    "access": "JR北広島駅西口からデッキで直結。駅前でラーメンを食べるならここ。",
+    "station": [
+      "JR",
+      "北広島駅",
+      42.978806,
+      141.563239
+    ]
+  },
+  {
+    "id": "airport-kantaro",
+    "area": "airport",
+    "kind": "food",
+    "name": "函館グルメ回転ずし 函太郎 Fビレッジ店",
+    "address": "北広島市Fビレッジ8 SUNNY TERRACE 1F",
+    "point": [
+      42.989531,
+      141.552916
+    ],
+    "url": "https://www.rdcgroup.co.jp/search/detail/template.html?id=308",
+    "access": "JR北広島駅西口からシャトルバス約5分。球場の外、遊歩道沿いの回転寿司。",
+    "station": [
+      "JR",
+      "北広島駅",
+      42.978806,
+      141.563239
+    ]
+  },
+  {
+    "id": "airport-escon",
+    "area": "airport",
+    "kind": "sight",
+    "name": "エスコンフィールドHOKKAIDO（Fビレッジ）",
+    "address": "北広島市Fビレッジ1",
+    "point": [
+      42.990156,
+      141.549558
+    ],
+    "url": "https://www.hkdballpark.com/visitguide/schedule/",
+    "access": "JR北広島駅西口からシャトルバス約5分。試合のない日は原則、外野エリアに無料で入場可能。冬季の休業日・イベントは営業カレンダーで確認。",
+    "station": [
+      "JR",
+      "北広島駅",
+      42.978806,
+      141.563239
+    ]
+  },
+  {
+    "id": "airport-soratoshiba",
+    "area": "airport",
+    "kind": "food",
+    "name": "そらとしば by よなよなエール",
+    "address": "北広島市Fビレッジ1 エスコンフィールド 1F",
+    "point": [
+      42.990156,
+      141.549558
+    ],
+    "url": "https://www.hkdballpark.com/visitguide/non-gameday/",
+    "access": "JR北広島駅西口からシャトルバス約5分。センターバックスクリーンにあるクラフトビール醸造レストラン。",
+    "station": [
+      "JR",
+      "北広島駅",
+      42.978806,
+      141.563239
+    ]
+  },
+  {
+    "id": "airport-tower11",
+    "area": "airport",
+    "kind": "sight",
+    "name": "tower eleven onsen & sauna",
+    "address": "北広島市Fビレッジ1 エスコンフィールド TOWER 11 3F",
+    "point": [
+      42.990156,
+      141.549558
+    ],
+    "url": "https://www.hkdballpark.com/activity/10/",
+    "access": "JR北広島駅西口からシャトルバス約5分。球場を見渡せる温泉とサウナ。展望エリアは水着着用。",
+    "station": [
+      "JR",
+      "北広島駅",
+      42.978806,
+      141.563239
+    ]
+  },
+  {
+    "id": "airport-sunpiazza",
+    "area": "airport",
+    "kind": "sight",
+    "name": "サンピアザ水族館",
+    "address": "札幌市厚別区厚別中央2条5丁目7-5",
+    "point": [
+      43.036808,
+      141.471796
+    ],
+    "url": "https://www.sunpiazza-aquarium.com/",
+    "access": "JR新札幌駅から徒歩約3分。ペンギンやコツメカワウソに会える屋内水族館。",
+    "station": [
+      "JR",
+      "新札幌駅",
+      43.038799,
+      141.472506
+    ]
+  }
+];
+  const areaButtons=[...document.querySelectorAll('[data-area]')];
+  let currentArea='sapporo';
+  const areaCounts=new Map();
+  for(const p of places){
+    p.area=p.area||'sapporo';
+    p.number=(areaCounts.get(p.area)||0)+1;
+    areaCounts.set(p.area,p.number);
+    if(p.exit){
+      p.access='徒歩｜地下鉄南北線 '+p.exit.station+p.exit.number+'番出口から約'+p.exit.meters+'m';
+      p.walkFrom=p.exit.point.join(',');
+    }
+    if(!p.stop)continue;
+    p.station=[p.stop,...stops[p.stop]];
+    if(!p.access){
+      const name=p.station[1];
+      p.access='市電｜「'+name+'」電停から徒歩';
+      p.walkFrom='札幌市電 '+name;
+    }
+  }
+  const list=document.getElementById('list'), count=document.getElementById('count');
+  const reset=document.getElementById('reset'), help=document.getElementById('map-help');
+  const actions=document.querySelector('.map-actions'), locate=document.getElementById('locate');
+  const locationStatus=document.getElementById('location-status');
+  let positionLayer, requestId=0;
+  function clearLocation(keepSort=false){
+    requestId++;
+    locate.disabled=false;
+    locationStatus.textContent='';
+    positionLayer?.remove();
+    positionLayer=null;
+    if(!keepSort)sort.value='original';
+    updateDistances(null);
+  }
+  function showLocation(){
+    clearLocation(true);
+    const id=requestId;
+    if(!navigator.geolocation){
+      locationStatus.textContent='このブラウザでは現在地を取得できません。';
+      return;
+    }
+    locate.disabled=true;
+    locationStatus.textContent='現在地を取得中…';
+    navigator.geolocation.getCurrentPosition(({coords})=>{
+      if(id!==requestId)return;
+      locate.disabled=false;
+      const point=[coords.latitude,coords.longitude];
+      updateDistances(point);
+      const area=L.circle(point,{radius:coords.accuracy,color:'#1671de',weight:1,fillOpacity:.12,interactive:false});
+      const dot=L.circleMarker(point,{pane:'location',radius:8,color:'white',weight:3,fillColor:'#1671de',fillOpacity:1,interactive:false});
+      positionLayer=L.layerGroup([area,dot]).addTo(map);
+      map.closePopup();
+      stationDetail.hidden=true;
+      updateStations();
+      map.fitBounds(area.getBounds(),{padding:[36,60],maxZoom:16,animate:false});
+      locationStatus.textContent='青い点が現在地です。精度の目安は半径約'+Math.ceil(coords.accuracy)+'mです。';
+    },error=>{
+      if(id!==requestId)return;
+      locate.disabled=false;
+      locationStatus.textContent=error.code===1
+        ?'現在地を表示するには、端末とブラウザで位置情報を許可してください。'
+        :'現在地を取得できませんでした。場所を変えてもう一度お試しください。';
+    },{enableHighAccuracy:true,timeout:12000,maximumAge:0});
+  }
+  const filters=[...document.querySelectorAll('[data-filter]')];
+  const cards=new Map(),markers=new Map(),details=new Map(),stations=new Map();
+  const stationDetail=document.getElementById('station-detail');
+  const sort=document.getElementById('sort'), distances=new Map();
+  function orderCards(){
+    const ordered=[...places];
+    if(distances.size && sort.value==='nearest'){
+      ordered.sort((a,b)=>distances.get(a.id)-distances.get(b.id));
+    }
+    for(const p of ordered)list.append(cards.get(p.id));
+  }
+  function updateDistances(origin){
+    distances.clear();
+    for(const p of places){
+      let label='';
+      if(origin){
+        const meters=map.distance(origin,p.point);
+        distances.set(p.id,meters);
+        label='現在地から直線で約'+(meters<1000?Math.round(meters)+'m':(meters/1000).toFixed(1)+'km');
+      }
+      cards.get(p.id).querySelector('.distance').textContent=label;
+      details.get(p.id).querySelector('.distance').textContent=label;
+    }
+    sort.parentElement.hidden=!origin;
+    orderCards();
+  }
+  sort.addEventListener('change',orderCards);
+  let map, visible=places;
+  const el=(tag,cls,txt)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(txt)n.textContent=txt;return n;};
+  const link=(text,url)=>{const n=el('a','',text);n.href=url;return n;};
+  const gmaps=p=>'https://www.google.com/maps/search/?api=1&query='+encodeURIComponent(({otaru:'小樽 ',sapporo:'札幌 '}[p.area]||'')+(p.query||p.name)+' '+p.address);
+  const walkRoute=p=>'https://www.google.com/maps/dir/?api=1&origin='+encodeURIComponent(p.walkFrom)+'&destination='+encodeURIComponent(p.point.join(','))+'&travelmode=walking';
+  const accessLine=p=>p.access?[el('p','access',p.access)]:[];
+  function locationLinks(p){
+    const n=el('div','actions');
+    const site=link(p.label||'公式サイト',p.url);
+    site.target='_blank';
+    site.rel='noopener noreferrer';
+    n.append(link('Google マップ',gmaps(p)),site);
+    if(p.walkFrom)n.append(link(p.exit?p.exit.number+'番出口から徒歩経路':'電停から徒歩経路',walkRoute(p)));
+    return n;
+  }
+  function select(p){
+    for(const [id,c] of cards)c.classList.toggle('active',id===p.id);
+    stationDetail.hidden=!p.station;
+    updateStations();
+  }
+  function updateStations(){
+    const shown=new Set();
+    for(const [p,m] of stations){
+      const code=p.station[0], key=code+p.station[1];
+      const eligible=stationDetail.hidden || cards.get(p.id).classList.contains('active');
+      const selected=!stationDetail.hidden && cards.get(p.id).classList.contains('active');
+      if((map.getZoom()>=14 || selected) && visible.includes(p) && eligible && !shown.has(key)){
+        shown.add(key);
+        m.addTo(map);
+        m.getElement().classList.toggle('overview-sc02',stationDetail.hidden && code==='SC02');
+      }else m.remove();
+    }
+  }
+  function showStation(p){
+    map.closePopup();
+    select(p);
+    stationDetail.replaceChildren(details.get(p.id));
+    const station=stations.get(p).getLatLng();
+    const pad=p.station[1]==='サッポロビール庭園駅'?106:84;
+    map.fitBounds([p.point,station],{paddingTopLeft:[pad,106],paddingBottomRight:[pad,70],maxZoom:p.stop?19:17,animate:false});
+    if(p.area==='airport')updateAirportPins();
+    updateStations();
+  }
+  function fit(){
+    if(!map||visible.length===0)return;
+    map.fitBounds(visible.map(p=>p.point),{padding:[28,28],maxZoom:16,animate:false});
+  }
+  for(const p of places){
+    const n=el('article','card'), h=el('h2','place-heading'), b=el('button','place');
+    b.type='button'; b.append(el('span','badge '+p.kind,String(p.number)),el('span','',p.name));
+    b.addEventListener('click',()=>{
+      if(!map){location.href=gmaps(p);return;}
+      if(p.station)showStation(p);
+      else{select(p);map.setView(p.point,Math.max(map.getZoom(),16),{animate:false});markers.get(p.id).openPopup();}
+      if(matchMedia('(max-width:769px)').matches)document.querySelector('.mapbox').scrollIntoView({block:'nearest'});
+    });
+    h.append(b); n.append(h,el('span','distance'),el('p','address',p.address),...accessLine(p),locationLinks(p));list.append(n);cards.set(p.id,n);
+  }
+  const grouped=window.L?L.layerGroup():null;
+  function updateAirportPins(){
+    grouped.clearLayers();
+    if(currentArea!=='airport')return;
+    const groups=[];
+    for(const p of visible){
+      markers.get(p.id).remove();
+      const xy=map.latLngToLayerPoint(p.point);
+      const group=groups.find(g=>Math.abs(g.xy.x-xy.x)<56 && Math.abs(g.xy.y-xy.y)<34);
+      if(group)group.items.push(p);
+      else groups.push({xy,items:[p]});
+    }
+    for(const {items} of groups){
+      const active=!stationDetail.hidden && items.find(p=>cards.get(p.id).classList.contains('active'));
+      if(items.length===1 || active){
+        markers.get((active||items[0]).id).addTo(map);
+        continue;
+      }
+      const nums=items.map(p=>p.number);
+      const text=nums.at(-1)-nums[0]===nums.length-1?nums[0]+'–'+nums.at(-1):nums.join('·');
+      const icon=L.divIcon({className:'pin group',html:text,iconSize:[Math.max(54,text.length*8+12),32]});
+      const title=items.map(p=>p.name).join('、');
+      const pin=L.marker(items[0].point,{icon,title,alt:title});
+      pin.on('click',()=>{
+        for(const c of cards.values())c.classList.remove('active');
+        for(const station of stations.values())station.remove();
+        stationDetail.replaceChildren(el('strong','','行き先を選択'));
+        for(const p of items){
+          const choice=el('button','group-choice');
+          choice.append(el('span','badge '+p.kind,String(p.number)),p.name);
+          choice.onclick=()=>cards.get(p.id).querySelector('button').click();
+          stationDetail.append(choice);
+        }
+        stationDetail.hidden=false;
+        stationDetail.scrollIntoView({block:'nearest'});
+      });
+      grouped.addLayer(pin);
+    }
+  }
+  function apply(k){
+    stationDetail.hidden=true;
+    const local=places.filter(p=>p.area===currentArea);
+    visible=local.filter(p=>k==='all'||p.kind===k);
+    for(const b of filters)b.hidden=b.dataset.filter!=='all'&&!local.some(p=>p.kind===b.dataset.filter);
+    const showing=new Set(visible.map(p=>p.id));
+    for(const p of places){
+      const c=cards.get(p.id);c.hidden=!showing.has(p.id);c.classList.remove('active');
+      if(map){const m=markers.get(p.id);if(showing.has(p.id)){if(!map.hasLayer(m))m.addTo(map);}else m.remove();}
+    }
+    for(const b of filters)b.setAttribute('aria-pressed',String(b.dataset.filter===k));
+    count.value=visible.length+'件';
+    if(map){map.closePopup();updateStations();}
+    fit();
+    if(map)updateAirportPins();
+  }
+  for(const button of areaButtons)button.addEventListener('click',()=>{
+    if(currentArea===button.dataset.area)return;
+    currentArea=button.dataset.area;
+    document.getElementById('airport-note').hidden=currentArea!=='airport';
+    for(const b of areaButtons)b.setAttribute('aria-pressed',String(b===button));
+    document.getElementById('map').setAttribute('aria-label',button.textContent+'の地図');
+    if(map)clearLocation();
+    list.scrollTop=0;
+    apply('all');
+  });
+  for(const b of filters)b.addEventListener('click',()=>apply(b.dataset.filter));
+  if(window.L){
+    try{
+      const instance=L.map('map',{scrollWheelZoom:true,maxZoom:19,attributionControl:false});
+      L.control.attribution({prefix:false}).addTo(instance);
+      let loaded=false;
+      const layer=L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'});
+      layer.on('tileload',()=>{loaded=true;help.hidden=true;});
+      layer.on('tileerror',()=>{if(!loaded){help.textContent='背景地図を取得できません。ピンと一覧は使えます。';help.hidden=false;}});
+      layer.addTo(instance);
+      for(const p of places){
+        const num=String(p.number);
+        const marker=L.marker(p.point,{icon:L.divIcon({className:'pin '+p.kind,html:num,iconSize:[30,30],iconAnchor:[15,15],popupAnchor:[0,-14]}),title:p.name,alt:p.name});
+        marker.on('add',()=>marker.getElement()?.setAttribute('aria-label',p.name));
+        const popup=el('div');popup.append(el('strong','',p.name),el('span','distance'),el('p','address',p.address),...accessLine(p),locationLinks(p));
+        details.set(p.id,popup);
+        markers.set(p.id,marker);
+        if(p.station){
+          const [code,name,lat,lng]=p.station;
+          const color={N:'#08744b',T:'#ad5000',H:'#007499',S:'#763c91',J:'#196436'}[code[0]];
+          const label=el('span');label.append(el('b','',code.startsWith('SC')?'市電 '+code:code),name);
+          const icon=L.divIcon({className:'station'+(lat<p.point[0]?' south':''),html:label,iconSize:[16,16]});
+          const station=L.marker([lat,lng],{icon,interactive:false,keyboard:false});
+          station.on('add',()=>station.getElement().style.setProperty('--route',color));
+          stations.set(p,station);
+          marker.on('click',()=>showStation(p));
+        }else{
+          marker.bindPopup(popup);marker.on('popupopen',()=>select(p));
+        }
+      }
+      map=instance;
+      grouped.addTo(map);
+      map.on('zoomend',updateAirportPins);
+      map.on('zoomend',updateStations);
+      map.on('click',()=>{
+        stationDetail.hidden=true;
+        if(currentArea==='airport'){
+          for(const c of cards.values())c.classList.remove('active');
+          updateAirportPins();
+        }
+        updateStations();
+      });
+      map.createPane('location').style.cssText='z-index:610;pointer-events:none';
+      actions.hidden=false;
+      locate.addEventListener('click',showLocation);
+      reset.addEventListener('click',()=>{clearLocation();apply('all');});
+      help.hidden=true;
+    }catch(e){actions.hidden=true;help.hidden=false;map=undefined;}
+  }
+  apply('all');
+});
+</script>
+</body>
+</html>
+
